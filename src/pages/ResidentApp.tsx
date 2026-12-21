@@ -1,0 +1,1395 @@
+import React, { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Bell,
+  Calendar,
+  Car,
+  Check,
+  CheckCircle2,
+  Clock,
+  Copy,
+  Download,
+  Home,
+  IndianRupee,
+  LogOut,
+  MessageSquarePlus,
+  Package,
+  Phone,
+  Plus,
+  QrCode,
+  Receipt,
+  Share2,
+  ShieldAlert,
+  Star,
+  Upload,
+  User,
+  UserCheck,
+  Users,
+  Wrench,
+  X,
+  XCircle
+} from 'lucide-react';
+import { useAppStore } from '../store/useAppStore';
+import {
+  buildUpiLink,
+  cn,
+  compressImageFile,
+  formatCurrency,
+  formatDate,
+  formatRelativeTime,
+  formatTime
+} from '../lib/utils';
+import { registerForPushNotifications } from '../lib/firebase';
+import type { AmenityBooking, ComplaintCategory, MaintenanceBill, SOSAlert, VisitorEntry, VisitorType } from '../types';
+import { QrCodeView } from '../components/QrCodeView';
+import { InstallModal } from '../components/InstallPrompt';
+
+type ResTab = 'home' | 'gate' | 'help' | 'community' | 'dues' | 'profile';
+
+const VISITOR_TYPES: { id: VisitorType; label: string; icon: React.ReactNode; color: string }[] = [
+  { id: 'guest', label: 'Guest', icon: <Users className="h-5 w-5" />, color: 'bg-brand-50 text-brand-700 border-brand-200' },
+  { id: 'delivery', label: 'Delivery', icon: <Package className="h-5 w-5" />, color: 'bg-amber-50 text-amber-700 border-amber-200' },
+  { id: 'cab', label: 'Cab', icon: <Car className="h-5 w-5" />, color: 'bg-sky-50 text-sky-700 border-sky-200' },
+  { id: 'service', label: 'Service', icon: <Wrench className="h-5 w-5" />, color: 'bg-emerald-50 text-emerald-700 border-emerald-200' }
+];
+
+const AMENITIES: AmenityBooking['amenity'][] = [
+  'Clubhouse Hall',
+  'Badminton Court',
+  'Swimming Pool',
+  'Gym Session',
+  'Terrace Lounge'
+];
+
+export const ResidentApp: React.FC = () => {
+  const {
+    state,
+    logout,
+    createVisitorEntry,
+    updateVisitorStatus,
+    toggleAssignDailyHelpFlat,
+    votePoll,
+    addComplaint,
+    addBooking,
+    cancelBooking,
+    submitBillPaymentProof,
+    triggerSOS,
+    addVehicleToCurrentUser,
+    addFamilyMemberToCurrentUser,
+    showToast
+  } = useAppStore();
+
+  const user = state.currentUser!;
+  const myFlat = user.flatNumber || 'A-402';
+
+  const [tab, setTab] = useState<ResTab>('home');
+  const [commSection, setCommSection] = useState<'notices' | 'polls' | 'complaints' | 'amenities'>('notices');
+  const [gateFilter, setGateFilter] = useState<'all' | 'pre_approved' | 'pending' | 'checked_in' | 'checked_out'>('all');
+
+  // Modals
+  const [preApproveType, setPreApproveType] = useState<VisitorType | null>(null);
+  const [activePassModal, setActivePassModal] = useState<VisitorEntry | null>(null);
+  const [showSOSModal, setShowSOSModal] = useState(false);
+  const [showInstall, setShowInstall] = useState(false);
+  const [payingBill, setPayingBill] = useState<MaintenanceBill | null>(null);
+  const [showComplaintModal, setShowComplaintModal] = useState(false);
+  const [showBookingModal, setShowBookingModal] = useState(false);
+
+  // Pre-approve form
+  const [vName, setVName] = useState('');
+  const [vPhone, setVPhone] = useState('');
+  const [vCompany, setVCompany] = useState('');
+  const [vPurpose, setVPurpose] = useState('');
+  const [vVehicle, setVVehicle] = useState('');
+
+  // Payment proof form
+  const [utrNumber, setUtrNumber] = useState('');
+  const [receiptUrl, setReceiptUrl] = useState<string | undefined>();
+
+  // Complaint form
+  const [cTitle, setCTitle] = useState('');
+  const [cDesc, setCDesc] = useState('');
+  const [cCategory, setCCategory] = useState<ComplaintCategory>('Plumbing');
+
+  // Booking form
+  const [bAmenity, setBAmenity] = useState<AmenityBooking['amenity']>('Badminton Court');
+  const [bDate, setBDate] = useState(() => new Date(Date.now() + 86400000).toISOString().slice(0, 10));
+  const [bSlot, setBSlot] = useState('06:00 PM - 07:00 PM');
+
+  // Profile mini-forms
+  const [newVehicle, setNewVehicle] = useState('');
+  const [newVehicleType, setNewVehicleType] = useState<'car' | 'bike'>('car');
+  const [newFamName, setNewFamName] = useState('');
+  const [newFamRel, setNewFamRel] = useState('Spouse');
+
+  const myVisitors = useMemo(
+    () => state.visitors.filter((v) => v.flatNumber === myFlat),
+    [state.visitors, myFlat]
+  );
+
+  const pendingApprovals = useMemo(
+    () => myVisitors.filter((v) => v.status === 'pending'),
+    [myVisitors]
+  );
+
+  const activePasses = useMemo(
+    () => myVisitors.filter((v) => v.status === 'pre_approved'),
+    [myVisitors]
+  );
+
+  const myBills = useMemo(
+    () => state.bills.filter((b) => b.flatNumber === myFlat),
+    [state.bills, myFlat]
+  );
+
+  const duesCount = myBills.filter((b) => b.status === 'due' || b.status === 'rejected').length;
+
+  const filteredVisitors = myVisitors.filter((v) => (gateFilter === 'all' ? true : v.status === gateFilter));
+
+  const handleCreatePass = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!preApproveType || !vName.trim()) return;
+    const entry = createVisitorEntry({
+      name: vName.trim(),
+      phone: vPhone.trim() || '+91 90000 00000',
+      type: preApproveType,
+      company: vCompany.trim() || undefined,
+      purpose: vPurpose.trim() || `${preApproveType.toUpperCase()} visit`,
+      vehicleNumber: vVehicle.trim().toUpperCase() || undefined,
+      flatNumber: myFlat,
+      tower: user.tower || myFlat.split('-')[0] || 'A',
+      status: 'pre_approved',
+      expectedUntil: Date.now() + 12 * 3600 * 1000
+    });
+    setPreApproveType(null);
+    setVName('');
+    setVPhone('');
+    setVCompany('');
+    setVPurpose('');
+    setVVehicle('');
+    setActivePassModal(entry);
+  };
+
+  const handleCopyPassText = (v: VisitorEntry) => {
+    const text = `GateFlow Entry Pass for ${state.settings.societyName}\nGuest: ${v.name}\nFlat: ${v.flatNumber}\nPasscode: ${v.passcode}\nShow this code at Main Gate.`;
+    navigator.clipboard?.writeText(text).catch(() => {});
+    showToast('Gate pass details copied for WhatsApp!', 'success');
+  };
+
+  const handleUploadReceipt = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const compressed = await compressImageFile(file, 720, 0.65);
+      setReceiptUrl(compressed);
+      showToast('Receipt compressed & attached', 'success');
+    } catch {
+      showToast('Could not process image', 'alert');
+    }
+  };
+
+  const handleSubmitProof = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!payingBill || !utrNumber.trim()) return;
+    submitBillPaymentProof(payingBill.id, utrNumber.trim().toUpperCase(), receiptUrl);
+    setPayingBill(null);
+    setUtrNumber('');
+    setReceiptUrl(undefined);
+  };
+
+  const handleCreateComplaint = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cTitle.trim()) return;
+    addComplaint({
+      title: cTitle.trim(),
+      description: cDesc.trim(),
+      category: cCategory,
+      flatNumber: myFlat,
+      residentName: user.name
+    });
+    setCTitle('');
+    setCDesc('');
+    setShowComplaintModal(false);
+  };
+
+  const handleBookAmenity = (e: React.FormEvent) => {
+    e.preventDefault();
+    addBooking({
+      amenity: bAmenity,
+      date: bDate,
+      slot: bSlot,
+      flatNumber: myFlat,
+      residentName: user.name
+    });
+    setShowBookingModal(false);
+  };
+
+  const handleEnablePush = async () => {
+    const res = await registerForPushNotifications();
+    showToast(res.message, res.granted ? 'success' : 'info');
+  };
+
+  const statusBadge = (status: VisitorEntry['status']) => {
+    switch (status) {
+      case 'pending':
+        return <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">Waiting</span>;
+      case 'pre_approved':
+        return <span className="rounded-full bg-brand-100 px-2.5 py-0.5 text-[11px] font-bold text-brand-800">Pre-Approved</span>;
+      case 'approved':
+        return <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">Approved</span>;
+      case 'checked_in':
+        return <span className="rounded-full bg-sky-100 px-2.5 py-0.5 text-[11px] font-bold text-sky-800">Inside</span>;
+      case 'checked_out':
+        return <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600">Exited</span>;
+      case 'denied':
+        return <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-800">Denied</span>;
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[#F4F6F8] pb-24">
+      {/* Top App Bar */}
+      <header className="safe-top sticky top-0 z-30 border-b border-slate-200/70 bg-white/90 backdrop-blur-md">
+        <div className="mx-auto flex max-w-2xl items-center justify-between px-4 py-3">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-700 text-sm font-bold text-white shadow-sm">
+              {myFlat}
+            </div>
+            <div>
+              <h1 className="text-sm font-extrabold leading-tight text-slate-900">{state.settings.societyName}</h1>
+              <p className="text-xs text-slate-500">
+                {user.name} • Resident
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setShowSOSModal(true)}
+              className="flex h-9 items-center gap-1 rounded-xl bg-rose-600 px-3 text-xs font-bold text-white shadow-sm transition hover:bg-rose-700"
+              title="Emergency SOS"
+            >
+              <ShieldAlert className="h-4 w-4" />
+              SOS
+            </button>
+            <button
+              onClick={() => setShowInstall(true)}
+              className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+              title="Install App"
+            >
+              <Download className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content Area */}
+      <main className="mx-auto max-w-2xl px-4 pt-4">
+        {/* HOME TAB */}
+        {tab === 'home' && (
+          <div className="space-y-5">
+            {/* LIVE GATE APPROVAL ALERT */}
+            {pendingApprovals.map((v) => (
+              <div
+                key={v.id}
+                className="animate-pulse-ring overflow-hidden rounded-3xl border-2 border-amber-400 bg-white shadow-card"
+              >
+                <div className="flex items-center justify-between bg-amber-50 px-5 py-2.5">
+                  <span className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-amber-800">
+                    <Bell className="h-3.5 w-3.5 animate-bounce" />
+                    Visitor Waiting at Gate
+                  </span>
+                  <span className="text-[11px] font-semibold text-amber-700">{formatRelativeTime(v.createdAt)}</span>
+                </div>
+                <div className="p-5">
+                  <div className="flex items-center gap-4">
+                    {v.photoDataUrl ? (
+                      <img
+                        src={v.photoDataUrl}
+                        alt={v.name}
+                        className="h-16 w-16 rounded-2xl object-cover ring-2 ring-slate-100"
+                      />
+                    ) : (
+                      <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-amber-100 text-xl font-extrabold text-amber-800">
+                        {v.name.slice(0, 2).toUpperCase()}
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <h3 className="truncate text-lg font-extrabold text-slate-900">{v.name}</h3>
+                      <p className="text-sm font-medium text-slate-600">
+                        {v.company ? `${v.company} • ` : ''}
+                        <span className="capitalize">{v.type}</span>
+                      </p>
+                      <div className="mt-1 flex flex-wrap gap-2 text-xs text-slate-500">
+                        {v.vehicleNumber && <span>Vehicle: {v.vehicleNumber}</span>}
+                        {v.note && <span>• {v.note}</span>}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 grid grid-cols-2 gap-3">
+                    <button
+                      onClick={() => updateVisitorStatus(v.id, 'denied')}
+                      className="flex items-center justify-center gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-bold text-rose-700 transition hover:bg-rose-100 active:scale-[0.98]"
+                    >
+                      <XCircle className="h-5 w-5" />
+                      Deny Entry
+                    </button>
+                    <button
+                      onClick={() => updateVisitorStatus(v.id, 'approved')}
+                      className="flex items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-emerald-700 active:scale-[0.98]"
+                    >
+                      <CheckCircle2 className="h-5 w-5" />
+                      Allow In
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+
+            {/* Quick Pre-Approve Grid */}
+            <section className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-soft">
+              <div className="mb-3 flex items-center justify-between">
+                <h2 className="text-sm font-bold text-slate-900">Pre-Approve Entry</h2>
+                <span className="text-xs font-medium text-brand-700">Instant QR + 6-digit code</span>
+              </div>
+              <div className="grid grid-cols-4 gap-2.5">
+                {VISITOR_TYPES.map((vt) => (
+                  <button
+                    key={vt.id}
+                    onClick={() => setPreApproveType(vt.id)}
+                    className={cn(
+                      'flex flex-col items-center gap-2 rounded-2xl border py-3.5 text-xs font-bold transition active:scale-95',
+                      vt.color
+                    )}
+                  >
+                    {vt.icon}
+                    {vt.label}
+                  </button>
+                ))}
+              </div>
+            </section>
+
+            {/* Active Pre-Approved Passes */}
+            {activePasses.length > 0 && (
+              <section className="space-y-2.5">
+                <h2 className="px-1 text-sm font-bold text-slate-800">Active Gate Passes</h2>
+                {activePasses.slice(0, 2).map((pass) => (
+                  <button
+                    key={pass.id}
+                    onClick={() => setActivePassModal(pass)}
+                    className="flex w-full items-center justify-between rounded-2xl border border-brand-200 bg-gradient-to-r from-brand-700 to-brand-600 p-4 text-left text-white shadow-sm transition hover:opacity-95"
+                  >
+                    <div>
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-brand-100">
+                        {pass.type} pass • tap for QR
+                      </span>
+                      <p className="mt-0.5 text-base font-extrabold">{pass.name}</p>
+                      <p className="mt-1 font-mono text-xl font-black tracking-[0.22em] text-brand-100">
+                        {pass.passcode}
+                      </p>
+                    </div>
+                    <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-white/15">
+                      <QrCode className="h-7 w-7" />
+                    </div>
+                  </button>
+                ))}
+              </section>
+            )}
+
+            {/* Quick Summary Cards */}
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                onClick={() => setTab('help')}
+                className="rounded-2xl border border-slate-200/80 bg-white p-4 text-left shadow-soft transition hover:border-brand-300"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-slate-500">Daily Help Inside</span>
+                  <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
+                </div>
+                <p className="mt-2 text-2xl font-extrabold text-slate-900">
+                  {state.dailyHelp.filter((h) => h.isInside && h.assignedFlats.includes(myFlat)).length}
+                </p>
+                <p className="text-[11px] text-slate-500">Assigned to {myFlat}</p>
+              </button>
+
+              <button
+                onClick={() => setTab('dues')}
+                className="rounded-2xl border border-slate-200/80 bg-white p-4 text-left shadow-soft transition hover:border-brand-300"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-slate-500">Maintenance Dues</span>
+                  <IndianRupee className="h-4 w-4 text-brand-700" />
+                </div>
+                <p className="mt-2 text-2xl font-extrabold text-slate-900">
+                  {duesCount > 0 ? formatCurrency(myBills.find((b) => b.status === 'due')?.amount || 0) : 'Paid'}
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  {duesCount > 0 ? 'Zero-fee UPI QR ready' : 'All bills cleared'}
+                </p>
+              </button>
+            </div>
+
+            {/* Latest Notice */}
+            {state.notices[0] && (
+              <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-soft">
+                <div className="mb-1.5 flex items-center justify-between">
+                  <span
+                    className={cn(
+                      'rounded-full px-2 py-0.5 text-[10px] font-bold uppercase',
+                      state.notices[0].priority === 'urgent'
+                        ? 'bg-rose-100 text-rose-700'
+                        : 'bg-brand-100 text-brand-700'
+                    )}
+                  >
+                    {state.notices[0].priority} Notice
+                  </span>
+                  <button
+                    onClick={() => {
+                      setTab('community');
+                      setCommSection('notices');
+                    }}
+                    className="text-xs font-semibold text-brand-700"
+                  >
+                    View all
+                  </button>
+                </div>
+                <h3 className="text-sm font-bold text-slate-900">{state.notices[0].title}</h3>
+                <p className="mt-1 line-clamp-2 text-xs text-slate-600">{state.notices[0].body}</p>
+              </section>
+            )}
+          </div>
+        )}
+
+        {/* GATE / ACTIVITY TAB */}
+        {tab === 'gate' && (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-extrabold text-slate-900">Gate Activity</h2>
+              <button
+                onClick={() => setPreApproveType('guest')}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-brand-700 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-brand-800"
+              >
+                <Plus className="h-4 w-4" />
+                Invite
+              </button>
+            </div>
+
+            <div className="flex gap-2 overflow-x-auto pb-1">
+              {(['all', 'pending', 'pre_approved', 'checked_in', 'checked_out'] as const).map((f) => (
+                <button
+                  key={f}
+                  onClick={() => setGateFilter(f)}
+                  className={cn(
+                    'shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition',
+                    gateFilter === f
+                      ? 'bg-slate-900 text-white'
+                      : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  )}
+                >
+                  {f === 'all' ? 'All' : f.replace('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase())}
+                </button>
+              ))}
+            </div>
+
+            <div className="space-y-3">
+              {filteredVisitors.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
+                  No visitor entries matching this filter.
+                </div>
+              ) : (
+                filteredVisitors.map((v) => (
+                  <div
+                    key={v.id}
+                    className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-soft"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-sm font-bold text-slate-700">
+                          {v.name.slice(0, 2).toUpperCase()}
+                        </div>
+                        <div>
+                          <p className="text-sm font-bold text-slate-900">{v.name}</p>
+                          <p className="text-xs text-slate-500">
+                            {v.company ? `${v.company} • ` : ''}
+                            <span className="capitalize">{v.type}</span>
+                            {v.vehicleNumber ? ` • ${v.vehicleNumber}` : ''}
+                          </p>
+                        </div>
+                      </div>
+                      {statusBadge(v.status)}
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-[11px] text-slate-500">
+                      <span className="flex items-center gap-1">
+                        <Clock className="h-3.5 w-3.5" />
+                        {v.checkInAt ? `In ${formatTime(v.checkInAt)}` : formatRelativeTime(v.createdAt)}
+                        {v.checkOutAt ? ` • Out ${formatTime(v.checkOutAt)}` : ''}
+                      </span>
+
+                      <div className="flex items-center gap-2">
+                        {v.status === 'pre_approved' && (
+                          <button
+                            onClick={() => setActivePassModal(v)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-brand-50 px-2.5 py-1 font-bold text-brand-700 hover:bg-brand-100"
+                          >
+                            <QrCode className="h-3.5 w-3.5" />
+                            Show Pass
+                          </button>
+                        )}
+                        {v.status === 'pending' && (
+                          <>
+                            <button
+                              onClick={() => updateVisitorStatus(v.id, 'denied')}
+                              className="rounded-lg bg-rose-50 px-2.5 py-1 font-bold text-rose-700"
+                            >
+                              Deny
+                            </button>
+                            <button
+                              onClick={() => updateVisitorStatus(v.id, 'approved')}
+                              className="rounded-lg bg-emerald-600 px-2.5 py-1 font-bold text-white"
+                            >
+                              Approve
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* DAILY HELP TAB */}
+        {tab === 'help' && (
+          <div className="space-y-4">
+            <div>
+              <h2 className="text-lg font-extrabold text-slate-900">Daily Help &amp; Staff</h2>
+              <p className="text-xs text-slate-500">Live entry/exit attendance updated by Security Gate.</p>
+            </div>
+
+            <div className="space-y-3">
+              {state.dailyHelp.map((h) => {
+                const assigned = h.assignedFlats.includes(myFlat);
+                return (
+                  <div
+                    key={h.id}
+                    className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-soft"
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-3">
+                        <div
+                          className="relative flex h-12 w-12 items-center justify-center rounded-2xl text-sm font-extrabold text-white"
+                          style={{ backgroundColor: h.avatarColor }}
+                        >
+                          {h.name.slice(0, 2).toUpperCase()}
+                          <span
+                            className={cn(
+                              'absolute -bottom-0.5 -right-0.5 h-3.5 w-3.5 rounded-full border-2 border-white',
+                              h.isInside ? 'bg-emerald-500' : 'bg-slate-300'
+                            )}
+                          />
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-1.5">
+                            <h3 className="text-sm font-bold text-slate-900">{h.name}</h3>
+                            <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                              {h.role}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-500">
+                            <span className="flex items-center gap-0.5 font-semibold text-amber-600">
+                              <Star className="h-3 w-3 fill-amber-500 text-amber-500" />
+                              {h.rating}
+                            </span>
+                            <span>• {h.attendanceDaysThisMonth} days this month</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <span
+                        className={cn(
+                          'rounded-full px-2.5 py-1 text-[11px] font-bold',
+                          h.isInside ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'
+                        )}
+                      >
+                        {h.isInside ? 'Inside' : 'Outside'}
+                      </span>
+                    </div>
+
+                    <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-3">
+                      <span className="text-[11px] text-slate-500">
+                        {h.isInside
+                          ? `Entered at ${formatTime(h.lastEntryAt)}`
+                          : `Last exit ${formatTime(h.lastExitAt)}`}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <a
+                          href={`tel:${h.phone}`}
+                          className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          <Phone className="h-3.5 w-3.5" />
+                          Call
+                        </a>
+                        <button
+                          onClick={() => toggleAssignDailyHelpFlat(h.id, myFlat)}
+                          className={cn(
+                            'rounded-xl px-3 py-1.5 text-xs font-bold transition',
+                            assigned
+                              ? 'bg-brand-50 text-brand-700 hover:bg-brand-100'
+                              : 'bg-slate-900 text-white hover:bg-slate-800'
+                          )}
+                        >
+                          {assigned ? 'My Flat ✓' : '+ Add to Flat'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* COMMUNITY TAB */}
+        {tab === 'community' && (
+          <div className="space-y-4">
+            <h2 className="text-lg font-extrabold text-slate-900">Community</h2>
+
+            <div className="grid grid-cols-4 gap-1 rounded-2xl bg-slate-200/70 p-1">
+              {(
+                [
+                  { id: 'notices', label: 'Notices' },
+                  { id: 'polls', label: 'Polls' },
+                  { id: 'complaints', label: 'Helpdesk' },
+                  { id: 'amenities', label: 'Book' }
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  onClick={() => setCommSection(item.id)}
+                  className={cn(
+                    'rounded-xl py-2 text-xs font-bold transition',
+                    commSection === item.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+                  )}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+
+            {commSection === 'notices' && (
+              <div className="space-y-3">
+                {state.notices.map((n) => (
+                  <div key={n.id} className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-soft">
+                    <div className="mb-2 flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={cn(
+                            'rounded-full px-2 py-0.5 text-[10px] font-bold uppercase',
+                            n.priority === 'urgent'
+                              ? 'bg-rose-100 text-rose-700'
+                              : n.priority === 'important'
+                              ? 'bg-amber-100 text-amber-700'
+                              : 'bg-slate-100 text-slate-600'
+                          )}
+                        >
+                          {n.priority}
+                        </span>
+                        <span className="text-[11px] font-medium text-slate-500">{n.category}</span>
+                      </div>
+                      <span className="text-[11px] text-slate-400">{formatRelativeTime(n.createdAt)}</span>
+                    </div>
+                    <h3 className="text-sm font-bold text-slate-900">{n.title}</h3>
+                    <p className="mt-1 text-xs leading-relaxed text-slate-600">{n.body}</p>
+                    <p className="mt-2.5 text-[11px] font-medium text-slate-400">— {n.authorName}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {commSection === 'polls' && (
+              <div className="space-y-3">
+                {state.polls.map((poll) => {
+                  const totalVotes = poll.options.reduce((sum, o) => sum + o.votes.length, 0);
+                  const myVote = poll.options.find((o) => o.votes.includes(user.id))?.id;
+                  return (
+                    <div key={poll.id} className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-soft">
+                      <h3 className="text-sm font-bold text-slate-900">{poll.question}</h3>
+                      <p className="mt-0.5 text-[11px] text-slate-500">
+                        {totalVotes} vote(s) • Ends {formatDate(poll.closesAt)}
+                      </p>
+                      <div className="mt-3 space-y-2">
+                        {poll.options.map((opt) => {
+                          const pct = totalVotes ? Math.round((opt.votes.length / totalVotes) * 100) : 0;
+                          const selected = myVote === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              onClick={() => votePoll(poll.id, opt.id, user.id)}
+                              className={cn(
+                                'relative w-full overflow-hidden rounded-xl border px-3.5 py-2.5 text-left text-xs font-semibold transition',
+                                selected ? 'border-brand-500 text-brand-900' : 'border-slate-200 text-slate-700 hover:border-slate-300'
+                              )}
+                            >
+                              <div
+                                className={cn(
+                                  'absolute inset-y-0 left-0 transition-all duration-300',
+                                  selected ? 'bg-brand-100' : 'bg-slate-100'
+                                )}
+                                style={{ width: `${pct}%` }}
+                              />
+                              <div className="relative flex items-center justify-between">
+                                <span className="flex items-center gap-1.5">
+                                  {selected && <Check className="h-3.5 w-3.5 text-brand-700" />}
+                                  {opt.text}
+                                </span>
+                                <span className="font-bold">{pct}%</span>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {commSection === 'complaints' && (
+              <div className="space-y-3">
+                <button
+                  onClick={() => setShowComplaintModal(true)}
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-brand-700 px-4 py-3 text-xs font-bold text-white shadow-sm hover:bg-brand-800"
+                >
+                  <MessageSquarePlus className="h-4 w-4" />
+                  Raise Helpdesk Ticket
+                </button>
+
+                {state.complaints
+                  .filter((c) => c.flatNumber === myFlat)
+                  .map((c) => (
+                    <div key={c.id} className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-soft">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-semibold text-slate-500">{c.category}</span>
+                        <span
+                          className={cn(
+                            'rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase',
+                            c.status === 'resolved'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : c.status === 'in_progress'
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-sky-100 text-sky-800'
+                          )}
+                        >
+                          {c.status.replace('_', ' ')}
+                        </span>
+                      </div>
+                      <h3 className="mt-1 text-sm font-bold text-slate-900">{c.title}</h3>
+                      <p className="mt-1 text-xs text-slate-600">{c.description}</p>
+                      {c.adminReply && (
+                        <div className="mt-2.5 rounded-xl bg-brand-50 p-2.5 text-xs text-brand-900">
+                          <strong>Admin Reply:</strong> {c.adminReply}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+              </div>
+            )}
+
+            {commSection === 'amenities' && (
+              <div className="space-y-3">
+                <button
+                  onClick={() => setShowBookingModal(true)}
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-brand-700 px-4 py-3 text-xs font-bold text-white shadow-sm hover:bg-brand-800"
+                >
+                  <Calendar className="h-4 w-4" />
+                  Book Society Amenity
+                </button>
+
+                {state.bookings
+                  .filter((b) => b.flatNumber === myFlat)
+                  .map((b) => (
+                    <div
+                      key={b.id}
+                      className="flex items-center justify-between rounded-2xl border border-slate-200/80 bg-white p-4 shadow-soft"
+                    >
+                      <div>
+                        <p className="text-sm font-bold text-slate-900">{b.amenity}</p>
+                        <p className="text-xs text-slate-500">
+                          {b.date} • {b.slot}
+                        </p>
+                      </div>
+                      {b.status === 'confirmed' ? (
+                        <button
+                          onClick={() => cancelBooking(b.id)}
+                          className="rounded-xl bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700"
+                        >
+                          Cancel
+                        </button>
+                      ) : (
+                        <span className="text-xs font-semibold text-slate-400">Cancelled</span>
+                      )}
+                    </div>
+                  ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* DUES TAB (Zero-fee UPI QR + Receipt Upload) */}
+        {tab === 'dues' && (
+          <div className="space-y-4">
+            <div>
+              <h2 className="text-lg font-extrabold text-slate-900">Maintenance &amp; Dues</h2>
+              <p className="text-xs text-slate-500">0% transaction fees — pay directly via society UPI QR &amp; upload UTR.</p>
+            </div>
+
+            {myBills.map((bill) => (
+              <div key={bill.id} className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-soft">
+                <div className="flex items-start justify-between">
+                  <div>
+                    <p className="text-xs font-semibold text-slate-500">{bill.monthLabel}</p>
+                    <p className="mt-0.5 text-2xl font-extrabold text-slate-900">{formatCurrency(bill.amount)}</p>
+                    <p className="text-xs text-slate-500">Due: {bill.dueDate}</p>
+                  </div>
+                  <span
+                    className={cn(
+                      'rounded-full px-3 py-1 text-[11px] font-bold',
+                      bill.status === 'paid'
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : bill.status === 'verification_pending'
+                        ? 'bg-amber-100 text-amber-800'
+                        : bill.status === 'rejected'
+                        ? 'bg-rose-100 text-rose-800'
+                        : 'bg-slate-900 text-white'
+                    )}
+                  >
+                    {bill.status === 'verification_pending'
+                      ? 'Verifying'
+                      : bill.status.toUpperCase()}
+                  </span>
+                </div>
+
+                <div className="mt-4 space-y-1.5 border-t border-slate-100 pt-3">
+                  {bill.breakdown.map((item) => (
+                    <div key={item.label} className="flex justify-between text-xs text-slate-600">
+                      <span>{item.label}</span>
+                      <span className="font-semibold text-slate-800">{formatCurrency(item.amount)}</span>
+                    </div>
+                  ))}
+                </div>
+
+                {bill.rejectReason && (
+                  <div className="mt-3 rounded-xl bg-rose-50 p-3 text-xs text-rose-700">
+                    Rejected: {bill.rejectReason}. Please re-submit proof.
+                  </div>
+                )}
+
+                {bill.status === 'paid' && (
+                  <div className="mt-3 flex items-center gap-2 rounded-xl bg-emerald-50 p-3 text-xs font-semibold text-emerald-800">
+                    <Receipt className="h-4 w-4" />
+                    Paid • UTR: {bill.utrNumber || 'Verified'} • by {bill.verifiedBy || 'Admin'}
+                  </div>
+                )}
+
+                {bill.status === 'verification_pending' && (
+                  <div className="mt-3 rounded-xl bg-amber-50 p-3 text-xs text-amber-800">
+                    Proof submitted (UTR: <strong>{bill.utrNumber}</strong>). Waiting for Admin verification.
+                  </div>
+                )}
+
+                {(bill.status === 'due' || bill.status === 'rejected') && (
+                  <button
+                    onClick={() => setPayingBill(bill)}
+                    className="mt-4 flex w-full items-center justify-center gap-2 rounded-2xl bg-brand-700 px-4 py-3 text-sm font-bold text-white transition hover:bg-brand-800"
+                  >
+                    <QrCode className="h-4 w-4" />
+                    Pay with Zero-Fee UPI QR
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* PROFILE TAB */}
+        {tab === 'profile' && (
+          <div className="space-y-4">
+            <div className="flex items-center gap-4 rounded-3xl border border-slate-200/80 bg-white p-5 shadow-soft">
+              <div
+                className="flex h-14 w-14 items-center justify-center rounded-2xl text-lg font-extrabold text-white"
+                style={{ backgroundColor: user.avatarColor }}
+              >
+                {user.avatarInitials}
+              </div>
+              <div className="min-w-0 flex-1">
+                <h2 className="truncate text-lg font-extrabold text-slate-900">{user.name}</h2>
+                <p className="text-xs text-slate-500">
+                  Flat {myFlat} • {user.email}
+                </p>
+                <p className="text-xs text-slate-500">{user.phone}</p>
+              </div>
+            </div>
+
+            {/* Push & Install Actions */}
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                onClick={handleEnablePush}
+                className="flex items-center justify-center gap-2 rounded-2xl border border-brand-200 bg-brand-50 px-3 py-3 text-xs font-bold text-brand-800 hover:bg-brand-100"
+              >
+                <Bell className="h-4 w-4" />
+                Enable Alerts
+              </button>
+              <button
+                onClick={() => setShowInstall(true)}
+                className="flex items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white px-3 py-3 text-xs font-bold text-slate-800 hover:bg-slate-50"
+              >
+                <Download className="h-4 w-4" />
+                Install App
+              </button>
+            </div>
+
+            {/* Vehicles */}
+            <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-soft">
+              <h3 className="text-sm font-bold text-slate-900">My Vehicles</h3>
+              <div className="mt-2.5 space-y-2">
+                {(user.vehicles || []).map((v) => (
+                  <div key={v.id} className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-xs">
+                    <span className="font-mono font-bold text-slate-800">{v.number}</span>
+                    <span className="capitalize text-slate-500">{v.type}</span>
+                  </div>
+                ))}
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!newVehicle.trim()) return;
+                  addVehicleToCurrentUser(newVehicle, newVehicleType);
+                  setNewVehicle('');
+                }}
+                className="mt-3 flex gap-2"
+              >
+                <input
+                  value={newVehicle}
+                  onChange={(e) => setNewVehicle(e.target.value)}
+                  placeholder="KA 01 AB 1234"
+                  className="min-w-0 flex-1 rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-brand-600"
+                />
+                <select
+                  value={newVehicleType}
+                  onChange={(e) => setNewVehicleType(e.target.value as 'car' | 'bike')}
+                  className="rounded-xl border border-slate-200 bg-white px-2 text-xs"
+                >
+                  <option value="car">Car</option>
+                  <option value="bike">Bike</option>
+                </select>
+                <button className="rounded-xl bg-slate-900 px-3 py-2 text-xs font-bold text-white">Add</button>
+              </form>
+            </div>
+
+            {/* Family Members */}
+            <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-soft">
+              <h3 className="text-sm font-bold text-slate-900">Family Members</h3>
+              <div className="mt-2.5 space-y-2">
+                {(user.family || []).map((f) => (
+                  <div key={f.id} className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-xs">
+                    <span className="font-semibold text-slate-800">{f.name}</span>
+                    <span className="text-slate-500">{f.relation}</span>
+                  </div>
+                ))}
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!newFamName.trim()) return;
+                  addFamilyMemberToCurrentUser(newFamName, newFamRel);
+                  setNewFamName('');
+                }}
+                className="mt-3 flex gap-2"
+              >
+                <input
+                  value={newFamName}
+                  onChange={(e) => setNewFamName(e.target.value)}
+                  placeholder="Member name"
+                  className="min-w-0 flex-1 rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-brand-600"
+                />
+                <input
+                  value={newFamRel}
+                  onChange={(e) => setNewFamRel(e.target.value)}
+                  placeholder="Relation"
+                  className="w-24 rounded-xl border border-slate-200 px-2 py-2 text-xs outline-none"
+                />
+                <button className="rounded-xl bg-slate-900 px-3 py-2 text-xs font-bold text-white">Add</button>
+              </form>
+            </div>
+
+            <button
+              onClick={logout}
+              className="flex w-full items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold text-rose-600 hover:bg-rose-50"
+            >
+              <LogOut className="h-4 w-4" />
+              Switch Role / Sign Out
+            </button>
+          </div>
+        )}
+      </main>
+
+      {/* Bottom Tab Bar */}
+      <nav className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-slate-200/80 bg-white/95 backdrop-blur-md">
+        <div className="mx-auto grid max-w-2xl grid-cols-6 px-1 py-1.5">
+          {(
+            [
+              { id: 'home', label: 'Home', icon: Home, badge: pendingApprovals.length },
+              { id: 'gate', label: 'Activity', icon: Clock, badge: 0 },
+              { id: 'help', label: 'Help', icon: UserCheck, badge: 0 },
+              { id: 'community', label: 'Social', icon: Users, badge: 0 },
+              { id: 'dues', label: 'Dues', icon: IndianRupee, badge: duesCount },
+              { id: 'profile', label: 'Profile', icon: User, badge: 0 }
+            ] as const
+          ).map((item) => {
+            const Icon = item.icon;
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => setTab(item.id)}
+                className={cn(
+                  'relative flex flex-col items-center gap-0.5 rounded-xl py-1.5 text-[10px] font-bold transition',
+                  active ? 'text-brand-700' : 'text-slate-400 hover:text-slate-600'
+                )}
+              >
+                <Icon className={cn('h-5 w-5', active && 'stroke-[2.4]')} />
+                {item.label}
+                {item.badge > 0 && (
+                  <span className="absolute right-3 top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-extrabold text-white">
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Pre-Approve Visitor Modal */}
+      {preApproveType && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/60 p-4 backdrop-blur-sm sm:items-center">
+          <form
+            onSubmit={handleCreatePass}
+            className="w-full max-w-md animate-slide-up rounded-3xl bg-white p-6 shadow-2xl"
+          >
+            <div className="mb-4 flex items-center justify-between">
+              <h3 className="text-lg font-extrabold capitalize text-slate-900">Pre-Approve {preApproveType}</h3>
+              <button
+                type="button"
+                onClick={() => setPreApproveType(null)}
+                className="rounded-full p-1.5 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">Visitor Name *</label>
+                <input
+                  required
+                  value={vName}
+                  onChange={(e) => setVName(e.target.value)}
+                  placeholder="e.g. Rahul Verma"
+                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-brand-600"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Phone</label>
+                  <input
+                    value={vPhone}
+                    onChange={(e) => setVPhone(e.target.value)}
+                    placeholder="+91 98..."
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-brand-600"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Company (opt)</label>
+                  <input
+                    value={vCompany}
+                    onChange={(e) => setVCompany(e.target.value)}
+                    placeholder={preApproveType === 'delivery' ? 'Swiggy / Amazon' : preApproveType === 'cab' ? 'Uber / Ola' : 'Guest'}
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-brand-600"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Vehicle No.</label>
+                  <input
+                    value={vVehicle}
+                    onChange={(e) => setVVehicle(e.target.value)}
+                    placeholder="KA 01 ..."
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-brand-600"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Purpose</label>
+                  <input
+                    value={vPurpose}
+                    onChange={(e) => setVPurpose(e.target.value)}
+                    placeholder="Dinner / Parcel"
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-brand-600"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              className="mt-5 w-full rounded-2xl bg-brand-700 px-4 py-3 text-sm font-bold text-white hover:bg-brand-800"
+            >
+              Generate QR &amp; 6-Digit Passcode
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* Active Gate Pass QR Modal */}
+      {activePassModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-sm animate-slide-up overflow-hidden rounded-3xl bg-white text-center shadow-2xl">
+            <div className="bg-brand-700 px-6 py-5 text-white">
+              <div className="flex items-center justify-between">
+                <span className="rounded-full bg-white/20 px-2.5 py-0.5 text-[11px] font-bold uppercase">
+                  {activePassModal.type} Pass
+                </span>
+                <button onClick={() => setActivePassModal(null)} className="rounded-full p-1 hover:bg-white/20">
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+              <h3 className="mt-2 text-xl font-extrabold">{activePassModal.name}</h3>
+              <p className="text-xs text-brand-100">
+                Flat {activePassModal.flatNumber} • {state.settings.societyName}
+              </p>
+            </div>
+            <div className="flex flex-col items-center p-6">
+              <QrCodeView value={`GATEFLOW:${activePassModal.passcode}:${activePassModal.flatNumber}`} size={185} />
+              <p className="mt-4 text-xs font-semibold uppercase tracking-wider text-slate-400">6-Digit Gate Passcode</p>
+              <p className="mt-1 font-mono text-3xl font-black tracking-[0.25em] text-slate-900">
+                {activePassModal.passcode}
+              </p>
+              <button
+                onClick={() => handleCopyPassText(activePassModal)}
+                className="mt-5 flex w-full items-center justify-center gap-2 rounded-2xl bg-slate-900 px-4 py-3 text-sm font-bold text-white hover:bg-slate-800"
+              >
+                <Share2 className="h-4 w-4" />
+                Copy Pass for WhatsApp
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Zero-Fee UPI Payment Modal */}
+      {payingBill && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/70 p-4 backdrop-blur-sm sm:items-center">
+          <div className="max-h-[90vh] w-full max-w-md animate-slide-up overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between">
+              <div>
+                <h3 className="text-lg font-extrabold text-slate-900">Zero-Fee UPI Payment</h3>
+                <p className="text-xs text-slate-500">
+                  {payingBill.monthLabel} • {formatCurrency(payingBill.amount)}
+                </p>
+              </div>
+              <button onClick={() => setPayingBill(null)} className="rounded-full p-1.5 text-slate-400 hover:bg-slate-100">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="flex flex-col items-center rounded-2xl bg-slate-50 p-4">
+              <QrCodeView
+                value={buildUpiLink({
+                  upiId: state.settings.upiId,
+                  payeeName: state.settings.upiName,
+                  amount: payingBill.amount,
+                  note: `${payingBill.flatNumber} ${payingBill.monthLabel}`
+                })}
+                size={165}
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(state.settings.upiId).catch(() => {});
+                  showToast('UPI ID copied!', 'success');
+                }}
+                className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-xs font-bold text-slate-700 ring-1 ring-slate-200"
+              >
+                {state.settings.upiId}
+                <Copy className="h-3.5 w-3.5 text-brand-700" />
+              </button>
+              <a
+                href={buildUpiLink({
+                  upiId: state.settings.upiId,
+                  payeeName: state.settings.upiName,
+                  amount: payingBill.amount,
+                  note: `${payingBill.flatNumber} ${payingBill.monthLabel}`
+                })}
+                className="mt-2 text-xs font-bold text-brand-700 hover:underline"
+              >
+                Open in GPay / PhonePe / Paytm →
+              </a>
+            </div>
+
+            <form onSubmit={handleSubmitProof} className="mt-4 space-y-3">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">UTR / UPI Reference No. *</label>
+                <input
+                  required
+                  value={utrNumber}
+                  onChange={(e) => setUtrNumber(e.target.value)}
+                  placeholder="e.g. 635501928374"
+                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-brand-600"
+                />
+              </div>
+              <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-3 py-3 text-xs font-semibold text-slate-600 hover:bg-slate-100">
+                <Upload className="h-4 w-4 text-brand-700" />
+                {receiptUrl ? 'Screenshot attached ✓ (auto-compressed)' : 'Attach Payment Screenshot (optional)'}
+                <input type="file" accept="image/*" onChange={handleUploadReceipt} className="hidden" />
+              </label>
+              <button
+                type="submit"
+                className="w-full rounded-2xl bg-brand-700 px-4 py-3 text-sm font-bold text-white hover:bg-brand-800"
+              >
+                Submit Proof for Verification
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* SOS Emergency Modal */}
+      {showSOSModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-rose-950/75 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-sm animate-slide-up rounded-3xl bg-white p-6 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between">
+              <div className="flex items-center gap-2 text-rose-700">
+                <AlertTriangle className="h-6 w-6" />
+                <h3 className="text-lg font-extrabold">Emergency SOS</h3>
+              </div>
+              <button onClick={() => setShowSOSModal(false)} className="rounded-full p-1 text-slate-400 hover:bg-slate-100">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <p className="mb-4 text-xs text-slate-600">
+              Tap below to send an instant siren alert to <strong>Security Gate</strong> and <strong>Admin</strong> with Flat <strong>{myFlat}</strong>.
+            </p>
+            <div className="grid grid-cols-2 gap-3">
+              {(['Medical', 'Security', 'Fire', 'Lift Stuck'] as SOSAlert['type'][]).map((t) => (
+                <button
+                  key={t}
+                  onClick={() => {
+                    triggerSOS(t, `${t} emergency reported from Flat ${myFlat}`);
+                    setShowSOSModal(false);
+                  }}
+                  className="rounded-2xl border-2 border-rose-200 bg-rose-50 px-3 py-4 text-sm font-extrabold text-rose-700 transition hover:bg-rose-600 hover:text-white"
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Raise Complaint Modal */}
+      {showComplaintModal && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/60 p-4 backdrop-blur-sm sm:items-center">
+          <form onSubmit={handleCreateComplaint} className="w-full max-w-md animate-slide-up rounded-3xl bg-white p-6 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between">
+              <h3 className="text-lg font-extrabold text-slate-900">Raise Helpdesk Ticket</h3>
+              <button type="button" onClick={() => setShowComplaintModal(false)} className="p-1 text-slate-400">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="space-y-3">
+              <select
+                value={cCategory}
+                onChange={(e) => setCCategory(e.target.value as ComplaintCategory)}
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm"
+              >
+                {(['Plumbing', 'Electrical', 'Security', 'Cleanliness', 'Lift', 'Parking', 'Other'] as const).map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+              <input
+                required
+                value={cTitle}
+                onChange={(e) => setCTitle(e.target.value)}
+                placeholder="Short title (e.g. Tap leaking in utility)"
+                className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-brand-600"
+              />
+              <textarea
+                rows={3}
+                value={cDesc}
+                onChange={(e) => setCDesc(e.target.value)}
+                placeholder="Describe the issue..."
+                className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-brand-600"
+              />
+            </div>
+            <button type="submit" className="mt-4 w-full rounded-2xl bg-brand-700 py-3 text-sm font-bold text-white">
+              Submit Ticket
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* Book Amenity Modal */}
+      {showBookingModal && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/60 p-4 backdrop-blur-sm sm:items-center">
+          <form onSubmit={handleBookAmenity} className="w-full max-w-md animate-slide-up rounded-3xl bg-white p-6 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between">
+              <h3 className="text-lg font-extrabold text-slate-900">Book Amenity</h3>
+              <button type="button" onClick={() => setShowBookingModal(false)} className="p-1 text-slate-400">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="space-y-3">
+              <select
+                value={bAmenity}
+                onChange={(e) => setBAmenity(e.target.value as AmenityBooking['amenity'])}
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm"
+              >
+                {AMENITIES.map((a) => (
+                  <option key={a} value={a}>{a}</option>
+                ))}
+              </select>
+              <input
+                type="date"
+                value={bDate}
+                onChange={(e) => setBDate(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm"
+              />
+              <select
+                value={bSlot}
+                onChange={(e) => setBSlot(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm"
+              >
+                <option>06:00 AM - 07:00 AM</option>
+                <option>07:00 AM - 08:00 AM</option>
+                <option>05:00 PM - 06:00 PM</option>
+                <option>06:00 PM - 07:00 PM</option>
+                <option>07:00 PM - 09:00 PM</option>
+              </select>
+            </div>
+            <button type="submit" className="mt-4 w-full rounded-2xl bg-brand-700 py-3 text-sm font-bold text-white">
+              Confirm Booking
+            </button>
+          </form>
+        </div>
+      )}
+
+      {showInstall && <InstallModal onClose={() => setShowInstall(false)} />}
+    </div>
+  );
+};

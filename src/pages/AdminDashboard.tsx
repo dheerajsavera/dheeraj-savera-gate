@@ -1,0 +1,839 @@
+import React, { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Building2,
+  CheckCircle2,
+  Download,
+  IndianRupee,
+  LayoutDashboard,
+  LogOut,
+  Megaphone,
+  MessageSquare,
+  Plus,
+  RefreshCw,
+  Settings,
+  Trash2,
+  Users,
+  XCircle
+} from 'lucide-react';
+import { useAppStore } from '../store/useAppStore';
+import { cn, exportToCsv, formatCurrency, formatRelativeTime, formatTime } from '../lib/utils';
+import type { ComplaintStatus, HelpRole, NoticePriority } from '../types';
+import { isFirebaseConfigured } from '../lib/firebase';
+
+type AdminTab = 'overview' | 'residents' | 'notices' | 'complaints' | 'billing' | 'staff' | 'settings';
+
+export const AdminDashboard: React.FC = () => {
+  const {
+    state,
+    logout,
+    addNotice,
+    deleteNotice,
+    addPoll,
+    updateComplaint,
+    createBillForAllFlats,
+    verifyBillPayment,
+    addFlat,
+    addDailyHelp,
+    updateSOSStatus,
+    updateSettings,
+    pruneOldVisitorPhotos,
+    resetDemoData
+  } = useAppStore();
+
+  const [tab, setTab] = useState<AdminTab>('overview');
+
+  // Notice form
+  const [nTitle, setNTitle] = useState('');
+  const [nBody, setNBody] = useState('');
+  const [nPriority, setNPriority] = useState<NoticePriority>('normal');
+  const [nCat, setNCat] = useState<'General' | 'Maintenance' | 'Event' | 'Security' | 'Water & Power'>('General');
+
+  // Poll form
+  const [pollQ, setPollQ] = useState('');
+  const [pollOpts, setPollOpts] = useState('Yes\nNo');
+
+  // Billing form
+  const [billMonth, setBillMonth] = useState('January 2027');
+  const [billAmount, setBillAmount] = useState('3500');
+  const [billDue, setBillDue] = useState('2027-01-31');
+
+  // Flat form
+  const [fNum, setFNum] = useState('');
+  const [fOwner, setFOwner] = useState('');
+  const [fPhone, setFPhone] = useState('');
+  const [fOcc, setFOcc] = useState<'Owner' | 'Tenant' | 'Vacant'>('Owner');
+
+  // Staff form
+  const [sName, setSName] = useState('');
+  const [sRole, setSRole] = useState<HelpRole>('Maid');
+  const [sPhone, setSPhone] = useState('');
+
+  // Complaint reply drafts
+  const [replies, setReplies] = useState<Record<string, string>>({});
+
+  // Settings drafts
+  const [upiDraft, setUpiDraft] = useState(state.settings.upiId);
+  const [upiNameDraft, setUpiNameDraft] = useState(state.settings.upiName);
+  const [retentionDraft, setRetentionDraft] = useState(String(state.settings.photoRetentionDays));
+  const [towerUnitsDraft, setTowerUnitsDraft] = useState<Record<string, number>>(
+    state.settings.towerFlatsPerFloor || { A: 4, B: 4, C: 4, D: 4, E: 4 }
+  );
+
+  const kpis = useMemo(() => {
+    return {
+      totalFlats: state.flats.length,
+      insideVisitors: state.visitors.filter((v) => v.status === 'checked_in' || v.status === 'approved').length,
+      pendingApprovals: state.visitors.filter((v) => v.status === 'pending').length,
+      openTickets: state.complaints.filter((c) => c.status !== 'resolved').length,
+      pendingProofs: state.bills.filter((b) => b.status === 'verification_pending').length,
+      staffOnSite: state.dailyHelp.filter((h) => h.isInside).length,
+      collected: state.bills.filter((b) => b.status === 'paid').reduce((s, b) => s + b.amount, 0)
+    };
+  }, [state]);
+
+  const activeSOS = state.sosAlerts.filter((a) => a.status === 'active');
+
+  const handleExportVisitors = () => {
+    exportToCsv(
+      `gateflow-visitors-${new Date().toISOString().slice(0, 10)}.csv`,
+      state.visitors.map((v) => ({
+        Name: v.name,
+        Flat: v.flatNumber,
+        Type: v.type,
+        Company: v.company || '',
+        Vehicle: v.vehicleNumber || '',
+        Status: v.status,
+        CheckIn: v.checkInAt ? new Date(v.checkInAt).toLocaleString() : '',
+        CheckOut: v.checkOutAt ? new Date(v.checkOutAt).toLocaleString() : ''
+      }))
+    );
+  };
+
+  const navItems: { id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }[] = [
+    { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+    { id: 'residents', label: 'Flats & Residents', icon: Building2 },
+    { id: 'notices', label: 'Notices & Polls', icon: Megaphone },
+    { id: 'complaints', label: 'Helpdesk', icon: MessageSquare, badge: kpis.openTickets },
+    { id: 'billing', label: 'Zero-Fee Billing', icon: IndianRupee, badge: kpis.pendingProofs },
+    { id: 'staff', label: 'Daily Help', icon: Users },
+    { id: 'settings', label: 'Settings', icon: Settings }
+  ];
+
+  return (
+    <div className="flex min-h-screen flex-col bg-[#F4F6F8] md:flex-row">
+      {/* Sidebar */}
+      <aside className="flex w-full shrink-0 flex-col border-b border-slate-200 bg-white md:w-64 md:border-b-0 md:border-r">
+        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-sky-700 text-sm font-black text-white">
+              GF
+            </div>
+            <div>
+              <p className="text-sm font-extrabold text-slate-900">Admin Console</p>
+              <p className="text-[11px] text-slate-500">{state.settings.societyName}</p>
+            </div>
+          </div>
+          <button onClick={logout} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 md:hidden">
+            <LogOut className="h-4 w-4" />
+          </button>
+        </div>
+
+        <nav className="flex gap-1 overflow-x-auto p-3 md:flex-1 md:flex-col">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => setTab(item.id)}
+                className={cn(
+                  'flex shrink-0 items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-xs font-bold transition',
+                  active ? 'bg-sky-700 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'
+                )}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Icon className="h-4 w-4" />
+                  {item.label}
+                </span>
+                {item.badge !== undefined && item.badge > 0 && (
+                  <span
+                    className={cn(
+                      'rounded-full px-1.5 py-0.5 text-[10px] font-extrabold',
+                      active ? 'bg-white/25 text-white' : 'bg-rose-100 text-rose-700'
+                    )}
+                  >
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="hidden border-t border-slate-100 p-4 md:block">
+          <div className="mb-3 rounded-xl bg-slate-50 p-3 text-[11px] text-slate-600">
+            <p className="font-bold text-slate-800">{isFirebaseConfigured ? 'Firebase Active' : 'Local Sync Mode'}</p>
+            <p className="mt-0.5">Running at $0/month</p>
+          </div>
+          <button
+            onClick={logout}
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            Switch Role / Sign Out
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content */}
+      <main className="flex-1 p-4 md:p-8">
+        {activeSOS.length > 0 && (
+          <div className="mb-6 space-y-2">
+            {activeSOS.map((sos) => (
+              <div
+                key={sos.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-rose-600 p-4 text-white shadow-md"
+              >
+                <div className="flex items-center gap-3">
+                  <AlertTriangle className="h-6 w-6" />
+                  <div>
+                    <p className="text-sm font-extrabold">EMERGENCY {sos.type.toUpperCase()} — Flat {sos.flatNumber}</p>
+                    <p className="text-xs text-rose-100">{sos.residentName} • {sos.message}</p>
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => updateSOSStatus(sos.id, 'resolved')}
+                    className="rounded-xl bg-white px-3.5 py-2 text-xs font-bold text-rose-700"
+                  >
+                    Mark Resolved
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* OVERVIEW */}
+        {tab === 'overview' && (
+          <div className="space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h1 className="text-2xl font-extrabold text-slate-900">Society Overview</h1>
+                <p className="text-sm text-slate-500">Live gate activity, billing proofs &amp; helpdesk health.</p>
+              </div>
+              <button
+                onClick={handleExportVisitors}
+                className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 shadow-sm hover:bg-slate-50"
+              >
+                <Download className="h-4 w-4" />
+                Export Visitor CSV
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+              {[
+                { label: 'Active Flats', value: kpis.totalFlats, sub: 'Registered in directory', color: 'text-slate-900' },
+                { label: 'Visitors Inside', value: kpis.insideVisitors, sub: `${kpis.pendingApprovals} waiting approval`, color: 'text-brand-700' },
+                { label: 'Staff On-Site', value: kpis.staffOnSite, sub: `of ${state.dailyHelp.length} daily help`, color: 'text-emerald-700' },
+                { label: 'Dues Collected', value: formatCurrency(kpis.collected), sub: `${kpis.pendingProofs} awaiting check`, color: 'text-sky-700' }
+              ].map((card) => (
+                <div key={card.label} className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-soft">
+                  <p className="text-xs font-semibold text-slate-500">{card.label}</p>
+                  <p className={cn('mt-2 text-3xl font-extrabold', card.color)}>{card.value}</p>
+                  <p className="mt-1 text-[11px] text-slate-400">{card.sub}</p>
+                </div>
+              ))}
+            </div>
+
+            <div className="grid gap-6 lg:grid-cols-2">
+              <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-soft">
+                <h2 className="mb-3 text-sm font-bold text-slate-900">Recent Gate Entries</h2>
+                <div className="divide-y divide-slate-100">
+                  {state.visitors.slice(0, 6).map((v) => (
+                    <div key={v.id} className="flex items-center justify-between py-2.5 text-xs">
+                      <div>
+                        <p className="font-bold text-slate-900">
+                          {v.name} <span className="font-normal text-slate-500">({v.company || v.type})</span>
+                        </p>
+                        <p className="text-slate-500">
+                          Flat {v.flatNumber} • {v.checkInAt ? formatTime(v.checkInAt) : formatRelativeTime(v.createdAt)}
+                        </p>
+                      </div>
+                      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-semibold capitalize text-slate-700">
+                        {v.status.replace('_', ' ')}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-soft">
+                <div className="mb-3 flex items-center justify-between">
+                  <h2 className="text-sm font-bold text-slate-900">Pending Payment Proofs</h2>
+                  <button onClick={() => setTab('billing')} className="text-xs font-bold text-sky-700">
+                    Open Billing →
+                  </button>
+                </div>
+                {state.bills.filter((b) => b.status === 'verification_pending').length === 0 ? (
+                  <p className="py-6 text-center text-xs text-slate-500">All UPI receipts are verified!</p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {state.bills
+                      .filter((b) => b.status === 'verification_pending')
+                      .map((b) => (
+                        <div key={b.id} className="flex items-center justify-between rounded-xl bg-amber-50 p-3 text-xs">
+                          <div>
+                            <p className="font-bold text-slate-900">
+                              Flat {b.flatNumber} • {formatCurrency(b.amount)}
+                            </p>
+                            <p className="text-slate-600">UTR: {b.utrNumber}</p>
+                          </div>
+                          <button
+                            onClick={() => verifyBillPayment(b.id, true)}
+                            className="rounded-lg bg-emerald-600 px-3 py-1.5 font-bold text-white"
+                          >
+                            Approve
+                          </button>
+                        </div>
+                      ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* FLATS & RESIDENTS */}
+        {tab === 'residents' && (
+          <div className="space-y-6">
+            <h1 className="text-2xl font-extrabold text-slate-900">Flats &amp; Residents</h1>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!fNum.trim() || !fOwner.trim()) return;
+                const clean = fNum.trim().toUpperCase();
+                addFlat({
+                  flatNumber: clean,
+                  tower: clean.split('-')[0] || 'A',
+                  floor: parseInt(clean.split('-')[1]?.[0] || '1', 10) || 1,
+                  ownerName: fOwner.trim(),
+                  phone: fPhone.trim() || '+91 98000 00000',
+                  email: `${fOwner.trim().toLowerCase().replace(/\s+/g, '.')}@resident.local`,
+                  occupancy: fOcc,
+                  membersCount: fOcc === 'Vacant' ? 0 : 2,
+                  vehicles: []
+                });
+                setFNum('');
+                setFOwner('');
+                setFPhone('');
+              }}
+              className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-soft sm:grid-cols-5"
+            >
+              <input
+                required
+                value={fNum}
+                onChange={(e) => setFNum(e.target.value)}
+                placeholder="Flat (e.g. A-501)"
+                className="rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-sky-600"
+              />
+              <input
+                required
+                value={fOwner}
+                onChange={(e) => setFOwner(e.target.value)}
+                placeholder="Resident Name"
+                className="rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-sky-600"
+              />
+              <input
+                value={fPhone}
+                onChange={(e) => setFPhone(e.target.value)}
+                placeholder="Phone"
+                className="rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-sky-600"
+              />
+              <select
+                value={fOcc}
+                onChange={(e) => setFOcc(e.target.value as 'Owner' | 'Tenant' | 'Vacant')}
+                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
+              >
+                <option value="Owner">Owner</option>
+                <option value="Tenant">Tenant</option>
+                <option value="Vacant">Vacant</option>
+              </select>
+              <button className="inline-flex items-center justify-center gap-1 rounded-xl bg-sky-700 px-4 py-2 text-xs font-bold text-white">
+                <Plus className="h-4 w-4" />
+                Add Flat
+              </button>
+            </form>
+
+            <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-soft">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-100 bg-slate-50 text-slate-500">
+                  <tr>
+                    <th className="px-4 py-3 font-bold">Flat</th>
+                    <th className="px-4 py-3 font-bold">Resident</th>
+                    <th className="px-4 py-3 font-bold">Phone</th>
+                    <th className="px-4 py-3 font-bold">Occupancy</th>
+                    <th className="px-4 py-3 font-bold">Vehicles</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {state.flats.map((f) => (
+                    <tr key={f.flatNumber} className="hover:bg-slate-50/70">
+                      <td className="px-4 py-3 font-extrabold text-slate-900">{f.flatNumber}</td>
+                      <td className="px-4 py-3 font-medium text-slate-800">{f.ownerName}</td>
+                      <td className="px-4 py-3 text-slate-600">{f.phone}</td>
+                      <td className="px-4 py-3">
+                        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-semibold text-slate-700">
+                          {f.occupancy}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 font-mono text-slate-500">{f.vehicles.join(', ') || '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* NOTICES & POLLS */}
+        {tab === 'notices' && (
+          <div className="grid gap-6 lg:grid-cols-2">
+            <div className="space-y-4">
+              <h1 className="text-2xl font-extrabold text-slate-900">Notices</h1>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!nTitle.trim()) return;
+                  addNotice({
+                    title: nTitle.trim(),
+                    body: nBody.trim(),
+                    category: nCat,
+                    priority: nPriority,
+                    authorName: state.currentUser?.name || 'Admin'
+                  });
+                  setNTitle('');
+                  setNBody('');
+                }}
+                className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-soft"
+              >
+                <h2 className="text-sm font-bold text-slate-900">Publish Announcement</h2>
+                <input
+                  required
+                  value={nTitle}
+                  onChange={(e) => setNTitle(e.target.value)}
+                  placeholder="Notice headline"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-sky-600"
+                />
+                <textarea
+                  required
+                  rows={3}
+                  value={nBody}
+                  onChange={(e) => setNBody(e.target.value)}
+                  placeholder="Details for all residents..."
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-sky-600"
+                />
+                <div className="grid grid-cols-2 gap-3">
+                  <select
+                    value={nCat}
+                    onChange={(e) => setNCat(e.target.value as typeof nCat)}
+                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
+                  >
+                    <option>General</option>
+                    <option>Maintenance</option>
+                    <option>Event</option>
+                    <option>Security</option>
+                    <option>Water &amp; Power</option>
+                  </select>
+                  <select
+                    value={nPriority}
+                    onChange={(e) => setNPriority(e.target.value as NoticePriority)}
+                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
+                  >
+                    <option value="normal">Normal</option>
+                    <option value="important">Important</option>
+                    <option value="urgent">Urgent</option>
+                  </select>
+                </div>
+                <button className="w-full rounded-xl bg-sky-700 py-2.5 text-xs font-bold text-white">
+                  Publish to Residents
+                </button>
+              </form>
+
+              <div className="space-y-2.5">
+                {state.notices.map((n) => (
+                  <div key={n.id} className="flex items-start justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-soft">
+                    <div>
+                      <span className="text-[10px] font-bold uppercase text-sky-700">{n.priority} • {n.category}</span>
+                      <p className="text-sm font-bold text-slate-900">{n.title}</p>
+                      <p className="mt-1 text-xs text-slate-600">{n.body}</p>
+                    </div>
+                    <button onClick={() => deleteNotice(n.id)} className="p-1.5 text-slate-400 hover:text-rose-600">
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-4">
+              <h2 className="text-2xl font-extrabold text-slate-900">Community Polls</h2>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const opts = pollOpts.split('\n').map((s) => s.trim()).filter(Boolean);
+                  if (!pollQ.trim() || opts.length < 2) return;
+                  addPoll(pollQ.trim(), opts, state.currentUser?.name || 'Admin');
+                  setPollQ('');
+                  setPollOpts('Yes\nNo');
+                }}
+                className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-soft"
+              >
+                <h3 className="text-sm font-bold text-slate-900">Create New Poll</h3>
+                <input
+                  required
+                  value={pollQ}
+                  onChange={(e) => setPollQ(e.target.value)}
+                  placeholder="Poll question..."
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-sky-600"
+                />
+                <textarea
+                  rows={3}
+                  value={pollOpts}
+                  onChange={(e) => setPollOpts(e.target.value)}
+                  placeholder="One option per line"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-sky-600"
+                />
+                <button className="w-full rounded-xl bg-slate-900 py-2.5 text-xs font-bold text-white">Launch Poll</button>
+              </form>
+              {state.polls.map((p) => (
+                <div key={p.id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-soft">
+                  <p className="text-sm font-bold text-slate-900">{p.question}</p>
+                  <div className="mt-2 space-y-1 text-xs text-slate-600">
+                    {p.options.map((o) => (
+                      <div key={o.id} className="flex justify-between">
+                        <span>{o.text}</span>
+                        <span className="font-bold">{o.votes.length} votes</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* COMPLAINTS */}
+        {tab === 'complaints' && (
+          <div className="space-y-4">
+            <h1 className="text-2xl font-extrabold text-slate-900">Helpdesk Tickets</h1>
+            {state.complaints.map((c) => (
+              <div key={c.id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-soft">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold text-slate-500">
+                      Flat {c.flatNumber} • {c.residentName} • {c.category}
+                    </p>
+                    <h3 className="text-base font-bold text-slate-900">{c.title}</h3>
+                    <p className="mt-1 text-xs text-slate-600">{c.description}</p>
+                  </div>
+                  <select
+                    value={c.status}
+                    onChange={(e) => updateComplaint(c.id, e.target.value as ComplaintStatus, replies[c.id])}
+                    className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold"
+                  >
+                    <option value="open">Open</option>
+                    <option value="in_progress">In Progress</option>
+                    <option value="resolved">Resolved</option>
+                  </select>
+                </div>
+                <div className="mt-3 flex gap-2">
+                  <input
+                    value={replies[c.id] ?? c.adminReply ?? ''}
+                    onChange={(e) => setReplies((prev) => ({ ...prev, [c.id]: e.target.value }))}
+                    placeholder="Add admin update for resident..."
+                    className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-sky-600"
+                  />
+                  <button
+                    onClick={() => updateComplaint(c.id, c.status, replies[c.id] ?? c.adminReply ?? '')}
+                    className="rounded-xl bg-sky-700 px-4 py-2 text-xs font-bold text-white"
+                  >
+                    Save Reply
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* ZERO-FEE BILLING */}
+        {tab === 'billing' && (
+          <div className="space-y-6">
+            <div>
+              <h1 className="text-2xl font-extrabold text-slate-900">Zero-Fee UPI Billing</h1>
+              <p className="text-sm text-slate-500">Verify direct UPI transfers — 0% payment gateway commissions.</p>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                createBillForAllFlats(billMonth, Number(billAmount) || 3500, billDue);
+              }}
+              className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-soft sm:grid-cols-4"
+            >
+              <input
+                required
+                value={billMonth}
+                onChange={(e) => setBillMonth(e.target.value)}
+                placeholder="Month label"
+                className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
+              />
+              <input
+                required
+                type="number"
+                value={billAmount}
+                onChange={(e) => setBillAmount(e.target.value)}
+                placeholder="Amount (INR)"
+                className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
+              />
+              <input
+                type="date"
+                value={billDue}
+                onChange={(e) => setBillDue(e.target.value)}
+                className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
+              />
+              <button className="rounded-xl bg-sky-700 px-4 py-2 text-xs font-bold text-white">
+                Generate for All Flats
+              </button>
+            </form>
+
+            <div className="space-y-3">
+              {state.bills.map((b) => (
+                <div key={b.id} className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-soft">
+                  <div>
+                    <p className="text-sm font-extrabold text-slate-900">
+                      Flat {b.flatNumber} — {b.monthLabel} ({formatCurrency(b.amount)})
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      Due: {b.dueDate}
+                      {b.utrNumber ? ` • UTR: ${b.utrNumber}` : ''}
+                    </p>
+                    {b.receiptDataUrl && (
+                      <a
+                        href={b.receiptDataUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="mt-1 inline-block text-xs font-bold text-sky-700 hover:underline"
+                      >
+                        View Uploaded Screenshot →
+                      </a>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {b.status === 'verification_pending' ? (
+                      <>
+                        <button
+                          onClick={() => verifyBillPayment(b.id, false)}
+                          className="inline-flex items-center gap-1 rounded-xl bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700"
+                        >
+                          <XCircle className="h-4 w-4" /> Reject
+                        </button>
+                        <button
+                          onClick={() => verifyBillPayment(b.id, true)}
+                          className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white"
+                        >
+                          <CheckCircle2 className="h-4 w-4" /> Verify Paid
+                        </button>
+                      </>
+                    ) : (
+                      <span
+                        className={cn(
+                          'rounded-full px-3 py-1 text-[11px] font-bold uppercase',
+                          b.status === 'paid'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : b.status === 'rejected'
+                            ? 'bg-rose-100 text-rose-800'
+                            : 'bg-slate-100 text-slate-700'
+                        )}
+                      >
+                        {b.status}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* DAILY HELP ROSTER */}
+        {tab === 'staff' && (
+          <div className="space-y-5">
+            <h1 className="text-2xl font-extrabold text-slate-900">Daily Help Roster</h1>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!sName.trim()) return;
+                addDailyHelp({
+                  name: sName.trim(),
+                  role: sRole,
+                  phone: sPhone.trim() || '+91 98000 00000',
+                  avatarColor: '#0F766E',
+                  assignedFlats: []
+                });
+                setSName('');
+                setSPhone('');
+              }}
+              className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-soft sm:grid-cols-4"
+            >
+              <input
+                required
+                value={sName}
+                onChange={(e) => setSName(e.target.value)}
+                placeholder="Staff Name"
+                className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
+              />
+              <select
+                value={sRole}
+                onChange={(e) => setSRole(e.target.value as HelpRole)}
+                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
+              >
+                {(['Maid', 'Cook', 'Driver', 'Milkman', 'Gardener', 'Electrician'] as HelpRole[]).map((r) => (
+                  <option key={r} value={r}>{r}</option>
+                ))}
+              </select>
+              <input
+                value={sPhone}
+                onChange={(e) => setSPhone(e.target.value)}
+                placeholder="Phone"
+                className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
+              />
+              <button className="rounded-xl bg-sky-700 py-2 text-xs font-bold text-white">+ Add Staff</button>
+            </form>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              {state.dailyHelp.map((h) => (
+                <div key={h.id} className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-soft">
+                  <div>
+                    <p className="text-sm font-bold text-slate-900">{h.name} ({h.role})</p>
+                    <p className="text-xs text-slate-500">
+                      Passcode: <strong className="font-mono">{h.passcode}</strong> • {h.phone}
+                    </p>
+                  </div>
+                  <span
+                    className={cn(
+                      'rounded-full px-2.5 py-1 text-[11px] font-bold',
+                      h.isInside ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'
+                    )}
+                  >
+                    {h.isInside ? 'Inside' : 'Outside'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* SETTINGS */}
+        {tab === 'settings' && (
+          <div className="max-w-xl space-y-5">
+            <h1 className="text-2xl font-extrabold text-slate-900">Free-Tier &amp; Society Settings</h1>
+            <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-soft">
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">Society UPI ID (0% fee billing)</label>
+                <input
+                  value={upiDraft}
+                  onChange={(e) => setUpiDraft(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">Payee Name</label>
+                <input
+                  value={upiNameDraft}
+                  onChange={(e) => setUpiNameDraft(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">
+                  Auto-delete visitor photos after (days)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={90}
+                  value={retentionDraft}
+                  onChange={(e) => setRetentionDraft(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                />
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Keeps Firebase / free-tier storage below limits permanently.
+                </p>
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-bold text-slate-700">
+                  Flats per Floor by Tower (7 Floors each)
+                </label>
+                <div className="grid grid-cols-5 gap-2">
+                  {(['A', 'B', 'C', 'D', 'E'] as const).map((t) => (
+                    <div key={t} className="text-center">
+                      <span className="mb-1 block text-[11px] font-bold text-slate-500">
+                        {t} {(t === 'B' || t === 'D') ? '✓' : ''}
+                      </span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={12}
+                        value={towerUnitsDraft[t] ?? 4}
+                        onChange={(e) =>
+                          setTowerUnitsDraft((prev) => ({ ...prev, [t]: Math.max(1, Number(e.target.value) || 4) }))
+                        }
+                        className="w-full rounded-xl border border-slate-200 px-2 py-1.5 text-center text-sm font-bold"
+                      />
+                    </div>
+                  ))}
+                </div>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Towers B &amp; D are confirmed at 4/floor. Adjust A, C, or E anytime you confirm them.
+                </p>
+              </div>
+              <button
+                onClick={() =>
+                  updateSettings({
+                    upiId: upiDraft.trim(),
+                    upiName: upiNameDraft.trim(),
+                    photoRetentionDays: Number(retentionDraft) || 14,
+                    towerFlatsPerFloor: towerUnitsDraft
+                  })
+                }
+                className="rounded-xl bg-sky-700 px-5 py-2.5 text-xs font-bold text-white"
+              >
+                Save Settings
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-3">
+              <button
+                onClick={pruneOldVisitorPhotos}
+                className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+              >
+                <Trash2 className="h-4 w-4 text-amber-600" />
+                Clean Expired Photos Now
+              </button>
+              <button
+                onClick={resetDemoData}
+                className="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-bold text-rose-700 hover:bg-rose-100"
+              >
+                <RefreshCw className="h-4 w-4" />
+                Reset Demo Data
+              </button>
+            </div>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+};

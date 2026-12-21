@@ -1,0 +1,898 @@
+import React, { createContext, useContext, useEffect, useRef, useState, useCallback } from 'react';
+import { INITIAL_STATE } from '../data/seed';
+import type {
+  AmenityBooking,
+  AppState,
+  Complaint,
+  ComplaintStatus,
+  DailyHelp,
+  FlatDirectoryItem,
+  MaintenanceBill,
+  Notice,
+  Poll,
+  SOSAlert,
+  SocietySettings,
+  UserProfile,
+  UserRole,
+  VisitorEntry,
+  VisitorStatus
+} from '../types';
+import { generateId, generatePasscode, getInitials, playAlertSound, stopContinuousRing } from '../lib/utils';
+import { getFirebaseServices, isFirebaseConfigured, showLocalBrowserNotification } from '../lib/firebase';
+import { APP_CONFIG } from '../config/app';
+import { collection, deleteDoc, doc, onSnapshot, setDoc, updateDoc } from 'firebase/firestore';
+
+const STORAGE_KEY = 'dheeraj_savera_state_v2';
+const CHANNEL_NAME = 'dheeraj_savera_realtime_sync';
+const SOCIETY_PATH = `societies/${APP_CONFIG.societyId}`;
+
+async function syncDocToFirestore(colName: string, id: string, data: object): Promise<void> {
+  if (!isFirebaseConfigured) return;
+  try {
+    const { db } = getFirebaseServices();
+    if (!db) return;
+    // Strip undefined values (Firestore rejects undefined fields)
+    const clean = JSON.parse(JSON.stringify(data));
+    await setDoc(doc(db, SOCIETY_PATH, colName, id), clean, { merge: true });
+  } catch (err) {
+    console.warn('Firestore sync error:', err);
+  }
+}
+
+async function deleteDocFromFirestore(colName: string, id: string): Promise<void> {
+  if (!isFirebaseConfigured) return;
+  try {
+    const { db } = getFirebaseServices();
+    if (!db) return;
+    await deleteDoc(doc(db, SOCIETY_PATH, colName, id));
+  } catch (err) {
+    console.warn('Firestore delete error:', err);
+  }
+}
+
+async function triggerPushReminderWebhook(visitor: VisitorEntry): Promise<void> {
+  const url = import.meta.env.VITE_PUSH_WEBHOOK_URL;
+  if (!url) return;
+  try {
+    await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        visitorId: visitor.id,
+        visitorName: visitor.name,
+        company: visitor.company,
+        flatNumber: visitor.flatNumber
+      })
+    });
+  } catch {
+    // Non-fatal fallback: in-app live sync & ring still work
+  }
+}
+
+interface StoreContextValue {
+  state: AppState;
+  loginAsRole: (role: UserRole) => void;
+  loginAsUser: (userId: string) => void;
+  registerResident: (data: { name: string; email: string; phone: string; tower: string; flatNumber: string }) => void;
+  logout: () => void;
+  // Visitors
+  createVisitorEntry: (
+    data: Omit<VisitorEntry, 'id' | 'passcode' | 'createdAt' | 'updatedAt'>
+  ) => VisitorEntry;
+  updateVisitorStatus: (id: string, status: VisitorStatus) => void;
+  verifyPasscodeCheckIn: (passcode: string) => { ok: boolean; visitor?: VisitorEntry; help?: DailyHelp; message: string };
+  // Daily help
+  toggleDailyHelpPresence: (id: string) => void;
+  addDailyHelp: (data: Omit<DailyHelp, 'id' | 'passcode' | 'isInside' | 'rating' | 'attendanceDaysThisMonth' | 'verified'>) => void;
+  toggleAssignDailyHelpFlat: (helpId: string, flatNumber: string) => void;
+  // Notices & Polls
+  addNotice: (data: Omit<Notice, 'id' | 'createdAt'>) => void;
+  deleteNotice: (id: string) => void;
+  addPoll: (question: string, options: string[], createdBy: string) => void;
+  votePoll: (pollId: string, optionId: string, userId: string) => void;
+  // Complaints
+  addComplaint: (data: Omit<Complaint, 'id' | 'status' | 'createdAt' | 'updatedAt'>) => void;
+  updateComplaint: (id: string, status: ComplaintStatus, adminReply?: string) => void;
+  // Bookings
+  addBooking: (data: Omit<AmenityBooking, 'id' | 'status' | 'createdAt'>) => void;
+  cancelBooking: (id: string) => void;
+  // Bills (Zero-fee UPI mode)
+  createBillForAllFlats: (monthLabel: string, amount: number, dueDate: string) => void;
+  submitBillPaymentProof: (billId: string, utrNumber: string, receiptDataUrl?: string) => void;
+  verifyBillPayment: (billId: string, approve: boolean, rejectReason?: string) => void;
+  // SOS
+  triggerSOS: (type: SOSAlert['type'], message: string) => void;
+  updateSOSStatus: (id: string, status: SOSAlert['status']) => void;
+  // Flats & User Profile
+  addFlat: (flat: FlatDirectoryItem) => void;
+  addVehicleToCurrentUser: (number: string, type: 'car' | 'bike') => void;
+  addFamilyMemberToCurrentUser: (name: string, relation: string, phone?: string) => void;
+  updateSettings: (partial: Partial<SocietySettings>) => void;
+  pruneOldVisitorPhotos: () => number;
+  resetDemoData: () => void;
+  toast: { message: string; type: 'info' | 'success' | 'alert' } | null;
+  showToast: (message: string, type?: 'info' | 'success' | 'alert') => void;
+}
+
+const StoreContext = createContext<StoreContextValue | null>(null);
+
+function loadState(): AppState {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return INITIAL_STATE;
+    const parsed = JSON.parse(raw) as Partial<AppState>;
+    return {
+      ...INITIAL_STATE,
+      ...parsed,
+      settings: { ...INITIAL_STATE.settings, ...(parsed.settings || {}) }
+    };
+  } catch {
+    return INITIAL_STATE;
+  }
+}
+
+export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [state, setState] = useState<AppState>(loadState);
+  const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' | 'alert' } | null>(null);
+  const channelRef = useRef<BroadcastChannel | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback((message: string, type: 'info' | 'success' | 'alert' = 'info') => {
+    setToast({ message, type });
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 3200);
+  }, []);
+
+  const persistAndBroadcast = useCallback((next: AppState, event?: { kind: string; payload?: Record<string, string> }) => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Storage quota guard
+    }
+    try {
+      channelRef.current?.postMessage({ type: 'STATE_SYNC', state: next, event });
+    } catch {
+      // Ignore BroadcastChannel unavailability
+    }
+  }, []);
+
+  const commit = useCallback(
+    (updater: (prev: AppState) => AppState, event?: { kind: string; payload?: Record<string, string> }) => {
+      setState((prev) => {
+        const next = updater(prev);
+        persistAndBroadcast(next, event);
+        return next;
+      });
+    },
+    [persistAndBroadcast]
+  );
+
+  // Real-time cross-tab synchronization (Guard tab <-> Resident tab <-> Admin tab)
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const ch = new BroadcastChannel(CHANNEL_NAME);
+    channelRef.current = ch;
+
+    ch.onmessage = (msg) => {
+      if (msg.data?.type !== 'STATE_SYNC') return;
+      const incoming = msg.data.state as AppState;
+      const ev = msg.data.event as { kind: string; payload?: Record<string, string> } | undefined;
+
+      setState((prev) => {
+        // Keep current tab's signed-in user independent so you can view Guard in Tab 1 & Resident in Tab 2!
+        const next = { ...incoming, currentUser: prev.currentUser };
+        if (ev && prev.settings.soundAlertsEnabled) {
+          if (ev.kind === 'VISITOR_PENDING' && prev.currentUser?.role === 'resident') {
+            if (!ev.payload?.flatNumber || ev.payload.flatNumber === prev.currentUser.flatNumber) {
+              playAlertSound('gate');
+              showLocalBrowserNotification(
+                'Gate Approval Needed',
+                `${ev.payload?.name || 'Visitor'} is waiting at the gate for ${ev.payload?.flatNumber}`
+              );
+              showToast(`${ev.payload?.name || 'Visitor'} is waiting at the gate!`, 'alert');
+            }
+          } else if (ev.kind === 'SOS_TRIGGERED' && prev.currentUser?.role !== 'resident') {
+            playAlertSound('sos');
+            showLocalBrowserNotification('EMERGENCY SOS ALERT', `SOS from Flat ${ev.payload?.flatNumber}`);
+            showToast(`SOS Alert from Flat ${ev.payload?.flatNumber}!`, 'alert');
+          } else if (ev.kind === 'VISITOR_DECISION' && prev.currentUser?.role === 'guard') {
+            playAlertSound('success');
+            showToast(
+              `${ev.payload?.name} was ${ev.payload?.status === 'approved' ? 'APPROVED' : 'DENIED'} by ${ev.payload?.flatNumber}`,
+              ev.payload?.status === 'approved' ? 'success' : 'alert'
+            );
+          }
+        }
+        return next;
+      });
+    };
+
+    return () => {
+      ch.close();
+      channelRef.current = null;
+    };
+  }, [showToast]);
+
+  // Live Firebase Firestore real-time listeners (activates automatically when .env keys are set)
+  useEffect(() => {
+    if (!isFirebaseConfigured) return;
+    const { db } = getFirebaseServices();
+    if (!db) return;
+
+    const bindCollection = <T extends { id?: string; flatNumber?: string }>(
+      colName: string,
+      key: keyof Pick<
+        AppState,
+        'visitors' | 'dailyHelp' | 'notices' | 'polls' | 'complaints' | 'bookings' | 'bills' | 'sosAlerts' | 'flats'
+      >,
+      sortByCreated = false
+    ) => {
+      return onSnapshot(collection(db, SOCIETY_PATH, colName), (snap) => {
+        if (snap.empty) return;
+        const rows = snap.docs.map((d) => d.data() as T);
+        if (sortByCreated) {
+          rows.sort(
+            (a, b) =>
+              ((b as unknown as { createdAt?: number }).createdAt || 0) -
+              ((a as unknown as { createdAt?: number }).createdAt || 0)
+          );
+        }
+        setState((prev) => ({ ...prev, [key]: rows }));
+      });
+    };
+
+    const unsubs = [
+      bindCollection<VisitorEntry>('visitors', 'visitors', true),
+      bindCollection<DailyHelp>('dailyHelp', 'dailyHelp'),
+      bindCollection<Notice>('notices', 'notices', true),
+      bindCollection<Poll>('polls', 'polls', true),
+      bindCollection<Complaint>('complaints', 'complaints', true),
+      bindCollection<AmenityBooking>('bookings', 'bookings', true),
+      bindCollection<MaintenanceBill>('bills', 'bills'),
+      bindCollection<SOSAlert>('sosAlerts', 'sosAlerts', true),
+      bindCollection<FlatDirectoryItem>('flats', 'flats')
+    ];
+
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, []);
+
+  // Also persist on login/logout without overwriting other tabs' active user
+  const updateLocalCurrentUser = useCallback((user: UserProfile | null) => {
+    setState((prev) => {
+      const next = { ...prev, currentUser: user };
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  const loginAsRole = useCallback(
+    (role: UserRole) => {
+      const found = state.users.find((u) => u.role === role) || state.users[0];
+      updateLocalCurrentUser(found);
+      showToast(`Signed in as ${found.name} (${role})`, 'success');
+    },
+    [state.users, updateLocalCurrentUser, showToast]
+  );
+
+  const loginAsUser = useCallback(
+    (userId: string) => {
+      const found = state.users.find((u) => u.id === userId);
+      if (found) {
+        updateLocalCurrentUser(found);
+        showToast(`Switched to ${found.name}`, 'success');
+      }
+    },
+    [state.users, updateLocalCurrentUser, showToast]
+  );
+
+  const registerResident = useCallback(
+    (data: { name: string; email: string; phone: string; tower: string; flatNumber: string }) => {
+      const newUser: UserProfile = {
+        id: generateId('usr'),
+        name: data.name.trim(),
+        email: data.email.trim(),
+        phone: data.phone.trim(),
+        role: 'resident',
+        tower: data.tower,
+        flatNumber: data.flatNumber.toUpperCase(),
+        avatarInitials: getInitials(data.name),
+        avatarColor: '#0F766E',
+        vehicles: [],
+        family: []
+      };
+      commit((prev) => ({
+        ...prev,
+        users: [...prev.users, newUser],
+        currentUser: newUser,
+        flats: prev.flats.some((f) => f.flatNumber === newUser.flatNumber)
+          ? prev.flats
+          : [
+              ...prev.flats,
+              {
+                flatNumber: newUser.flatNumber!,
+                tower: newUser.tower!,
+                floor: parseInt(newUser.flatNumber!.split('-')[1]?.[0] || '1', 10) || 1,
+                ownerName: newUser.name,
+                phone: newUser.phone,
+                email: newUser.email,
+                occupancy: 'Owner',
+                membersCount: 1,
+                vehicles: []
+              }
+            ]
+      }));
+      showToast(`Welcome, ${newUser.name}!`, 'success');
+    },
+    [commit, showToast]
+  );
+
+  const logout = useCallback(() => {
+    updateLocalCurrentUser(null);
+  }, [updateLocalCurrentUser]);
+
+  const createVisitorEntry = useCallback(
+    (data: Omit<VisitorEntry, 'id' | 'passcode' | 'createdAt' | 'updatedAt'>): VisitorEntry => {
+      const now = Date.now();
+      const entry: VisitorEntry = {
+        ...data,
+        id: generateId('vis'),
+        passcode: generatePasscode(),
+        createdAt: now,
+        updatedAt: now,
+        checkInAt: data.status === 'checked_in' ? now : undefined
+      };
+      commit(
+        (prev) => ({ ...prev, visitors: [entry, ...prev.visitors] }),
+        entry.status === 'pending'
+          ? { kind: 'VISITOR_PENDING', payload: { name: entry.name, flatNumber: entry.flatNumber } }
+          : undefined
+      );
+      syncDocToFirestore('visitors', entry.id, entry);
+      if (entry.status === 'pending') {
+        triggerPushReminderWebhook(entry);
+        playAlertSound('gate');
+        showToast(`Ringing Flat ${entry.flatNumber} until answered…`, 'info');
+      } else if (entry.status === 'pre_approved') {
+        playAlertSound('success');
+        showToast(`Pass created! Code: ${entry.passcode}`, 'success');
+      }
+      return entry;
+    },
+    [commit, showToast]
+  );
+
+  const updateVisitorStatus = useCallback(
+    (id: string, status: VisitorStatus) => {
+      const now = Date.now();
+      let target: VisitorEntry | undefined;
+      commit(
+        (prev) => ({
+          ...prev,
+          visitors: prev.visitors.map((v) => {
+            if (v.id !== id) return v;
+            target = v;
+            return {
+              ...v,
+              status,
+              updatedAt: now,
+              checkInAt: status === 'checked_in' || status === 'approved' ? v.checkInAt || now : v.checkInAt,
+              checkOutAt: status === 'checked_out' ? now : v.checkOutAt
+            };
+          })
+        }),
+        target && (status === 'approved' || status === 'denied')
+          ? { kind: 'VISITOR_DECISION', payload: { name: target.name, flatNumber: target.flatNumber, status } }
+          : undefined
+      );
+      if (target) {
+        const updatedFields = {
+          status,
+          updatedAt: now,
+          ...(status === 'checked_in' || status === 'approved' ? { checkInAt: target.checkInAt || now } : {}),
+          ...(status === 'checked_out' ? { checkOutAt: now } : {})
+        };
+        if (isFirebaseConfigured) {
+          const { db } = getFirebaseServices();
+          if (db) {
+            updateDoc(doc(db, SOCIETY_PATH, 'visitors', id), updatedFields).catch(() => {});
+          }
+        }
+      }
+      if (status === 'approved') {
+        stopContinuousRing();
+        playAlertSound('success');
+        showToast('Entry approved — Guard notified', 'success');
+      } else if (status === 'denied') {
+        stopContinuousRing();
+        showToast('Entry denied — Guard notified', 'alert');
+      } else if (status === 'checked_out') {
+        showToast('Visitor checked out', 'info');
+      } else if (status === 'checked_in') {
+        playAlertSound('success');
+        showToast('Visitor checked in', 'success');
+      }
+    },
+    [commit, showToast]
+  );
+
+  const verifyPasscodeCheckIn = useCallback(
+    (passcode: string) => {
+      const code = passcode.replace(/\D/g, '').slice(0, 6);
+      const help = state.dailyHelp.find((h) => h.passcode === code);
+      if (help) {
+        commit((prev) => ({
+          ...prev,
+          dailyHelp: prev.dailyHelp.map((h) =>
+            h.id === help.id
+              ? {
+                  ...h,
+                  isInside: !h.isInside,
+                  lastEntryAt: !h.isInside ? Date.now() : h.lastEntryAt,
+                  lastExitAt: h.isInside ? Date.now() : h.lastExitAt,
+                  attendanceDaysThisMonth: !h.isInside ? h.attendanceDaysThisMonth + 1 : h.attendanceDaysThisMonth
+                }
+              : h
+          )
+        }));
+        playAlertSound('success');
+        return {
+          ok: true,
+          help,
+          message: `${help.name} (${help.role}) marked ${!help.isInside ? 'INSIDE' : 'EXITED'}.`
+        };
+      }
+
+      const vis = state.visitors.find(
+        (v) => v.passcode === code && (v.status === 'pre_approved' || v.status === 'approved')
+      );
+      if (!vis) {
+        return { ok: false, message: `No active pass found for code ${code}.` };
+      }
+      updateVisitorStatus(vis.id, 'checked_in');
+      return {
+        ok: true,
+        visitor: vis,
+        message: `${vis.name} verified & checked in for Flat ${vis.flatNumber}!`
+      };
+    },
+    [state.dailyHelp, state.visitors, commit, updateVisitorStatus]
+  );
+
+  const toggleDailyHelpPresence = useCallback(
+    (id: string) => {
+      const now = Date.now();
+      let msg = '';
+      let updatedItem: DailyHelp | undefined;
+      commit((prev) => ({
+        ...prev,
+        dailyHelp: prev.dailyHelp.map((h) => {
+          if (h.id !== id) return h;
+          const entering = !h.isInside;
+          msg = `${h.name} marked ${entering ? 'INSIDE' : 'EXITED'}`;
+          updatedItem = {
+            ...h,
+            isInside: entering,
+            lastEntryAt: entering ? now : h.lastEntryAt,
+            lastExitAt: !entering ? now : h.lastExitAt,
+            attendanceDaysThisMonth: entering ? h.attendanceDaysThisMonth + 1 : h.attendanceDaysThisMonth
+          };
+          return updatedItem;
+        })
+      }));
+      if (updatedItem) syncDocToFirestore('dailyHelp', id, updatedItem);
+      playAlertSound('success');
+      if (msg) showToast(msg, 'success');
+    },
+    [commit, showToast]
+  );
+
+  const addDailyHelp = useCallback(
+    (data: Omit<DailyHelp, 'id' | 'passcode' | 'isInside' | 'rating' | 'attendanceDaysThisMonth' | 'verified'>) => {
+      const item: DailyHelp = {
+        ...data,
+        id: generateId('dh'),
+        passcode: generatePasscode(),
+        isInside: false,
+        rating: 4.5,
+        attendanceDaysThisMonth: 0,
+        verified: true
+      };
+      commit((prev) => ({ ...prev, dailyHelp: [item, ...prev.dailyHelp] }));
+      syncDocToFirestore('dailyHelp', item.id, item);
+      showToast(`${item.name} added (Passcode: ${item.passcode})`, 'success');
+    },
+    [commit, showToast]
+  );
+
+  const toggleAssignDailyHelpFlat = useCallback(
+    (helpId: string, flatNumber: string) => {
+      commit((prev) => ({
+        ...prev,
+        dailyHelp: prev.dailyHelp.map((h) => {
+          if (h.id !== helpId) return h;
+          const exists = h.assignedFlats.includes(flatNumber);
+          return {
+            ...h,
+            assignedFlats: exists ? h.assignedFlats.filter((f) => f !== flatNumber) : [...h.assignedFlats, flatNumber]
+          };
+        })
+      }));
+    },
+    [commit]
+  );
+
+  const addNotice = useCallback(
+    (data: Omit<Notice, 'id' | 'createdAt'>) => {
+      const notice: Notice = { ...data, id: generateId('not'), createdAt: Date.now() };
+      commit((prev) => ({ ...prev, notices: [notice, ...prev.notices] }));
+      syncDocToFirestore('notices', notice.id, notice);
+      showToast('Notice published to all residents', 'success');
+    },
+    [commit, showToast]
+  );
+
+  const deleteNotice = useCallback(
+    (id: string) => {
+      commit((prev) => ({ ...prev, notices: prev.notices.filter((n) => n.id !== id) }));
+      deleteDocFromFirestore('notices', id);
+      showToast('Notice deleted', 'info');
+    },
+    [commit, showToast]
+  );
+
+  const addPoll = useCallback(
+    (question: string, options: string[], createdBy: string) => {
+      const poll: Poll = {
+        id: generateId('poll'),
+        question,
+        options: options
+          .map((t) => t.trim())
+          .filter(Boolean)
+          .map((text) => ({ id: generateId('opt'), text, votes: [] })),
+        createdBy,
+        createdAt: Date.now(),
+        closesAt: Date.now() + 7 * 24 * 60 * 60 * 1000
+      };
+      commit((prev) => ({ ...prev, polls: [poll, ...prev.polls] }));
+      syncDocToFirestore('polls', poll.id, poll);
+      showToast('Poll created', 'success');
+    },
+    [commit, showToast]
+  );
+
+  const votePoll = useCallback(
+    (pollId: string, optionId: string, userId: string) => {
+      let updatedPoll: Poll | undefined;
+      commit((prev) => ({
+        ...prev,
+        polls: prev.polls.map((p) => {
+          if (p.id !== pollId) return p;
+          updatedPoll = {
+            ...p,
+            options: p.options.map((o) => {
+              const filtered = o.votes.filter((v) => v !== userId);
+              return o.id === optionId ? { ...o, votes: [...filtered, userId] } : { ...o, votes: filtered };
+            })
+          };
+          return updatedPoll;
+        })
+      }));
+      if (updatedPoll) syncDocToFirestore('polls', pollId, updatedPoll);
+      showToast('Vote recorded!', 'success');
+    },
+    [commit, showToast]
+  );
+
+  const addComplaint = useCallback(
+    (data: Omit<Complaint, 'id' | 'status' | 'createdAt' | 'updatedAt'>) => {
+      const now = Date.now();
+      const cmp: Complaint = { ...data, id: generateId('cmp'), status: 'open', createdAt: now, updatedAt: now };
+      commit((prev) => ({ ...prev, complaints: [cmp, ...prev.complaints] }));
+      syncDocToFirestore('complaints', cmp.id, cmp);
+      showToast('Helpdesk ticket raised', 'success');
+    },
+    [commit, showToast]
+  );
+
+  const updateComplaint = useCallback(
+    (id: string, status: ComplaintStatus, adminReply?: string) => {
+      let updatedCmp: Complaint | undefined;
+      commit((prev) => ({
+        ...prev,
+        complaints: prev.complaints.map((c) => {
+          if (c.id !== id) return c;
+          updatedCmp = { ...c, status, adminReply: adminReply ?? c.adminReply, updatedAt: Date.now() };
+          return updatedCmp;
+        })
+      }));
+      if (updatedCmp) syncDocToFirestore('complaints', id, updatedCmp);
+      showToast(`Ticket marked ${status.replace('_', ' ')}`, 'success');
+    },
+    [commit, showToast]
+  );
+
+  const addBooking = useCallback(
+    (data: Omit<AmenityBooking, 'id' | 'status' | 'createdAt'>) => {
+      const bk: AmenityBooking = { ...data, id: generateId('bk'), status: 'confirmed', createdAt: Date.now() };
+      commit((prev) => ({ ...prev, bookings: [bk, ...prev.bookings] }));
+      syncDocToFirestore('bookings', bk.id, bk);
+      showToast(`${data.amenity} booked!`, 'success');
+    },
+    [commit, showToast]
+  );
+
+  const cancelBooking = useCallback(
+    (id: string) => {
+      commit((prev) => ({
+        ...prev,
+        bookings: prev.bookings.map((b) => (b.id === id ? { ...b, status: 'cancelled' } : b))
+      }));
+      syncDocToFirestore('bookings', id, { status: 'cancelled' });
+      showToast('Booking cancelled', 'info');
+    },
+    [commit, showToast]
+  );
+
+  const createBillForAllFlats = useCallback(
+    (monthLabel: string, amount: number, dueDate: string) => {
+      const base = Math.round(amount * 0.74);
+      const water = Math.round(amount * 0.17);
+      const sinking = amount - base - water;
+      commit((prev) => {
+        const newBills: MaintenanceBill[] = prev.flats.map((f) => ({
+          id: generateId('bill'),
+          flatNumber: f.flatNumber,
+          monthLabel,
+          amount,
+          dueDate,
+          breakdown: [
+            { label: 'Common Area Maintenance', amount: base },
+            { label: 'Water & STP Charges', amount: water },
+            { label: 'Sinking Fund', amount: sinking }
+          ],
+          status: 'due'
+        }));
+        return { ...prev, bills: [...newBills, ...prev.bills] };
+      });
+      showToast(`Generated ${monthLabel} bills for all flats`, 'success');
+    },
+    [commit, showToast]
+  );
+
+  const submitBillPaymentProof = useCallback(
+    (billId: string, utrNumber: string, receiptDataUrl?: string) => {
+      commit((prev) => ({
+        ...prev,
+        bills: prev.bills.map((b) =>
+          b.id === billId
+            ? {
+                ...b,
+                status: 'verification_pending',
+                utrNumber,
+                receiptDataUrl,
+                paidAt: Date.now(),
+                rejectReason: undefined
+              }
+            : b
+        )
+      }));
+      syncDocToFirestore('bills', billId, {
+        status: 'verification_pending',
+        utrNumber,
+        receiptDataUrl,
+        paidAt: Date.now()
+      });
+      showToast('Payment proof submitted for admin verification', 'success');
+    },
+    [commit, showToast]
+  );
+
+  const verifyBillPayment = useCallback(
+    (billId: string, approve: boolean, rejectReason?: string) => {
+      let verifiedBy = 'Admin';
+      commit((prev) => {
+        verifiedBy = prev.currentUser?.name || 'Admin';
+        return {
+          ...prev,
+          bills: prev.bills.map((b) =>
+            b.id === billId
+              ? {
+                  ...b,
+                  status: approve ? 'paid' : 'rejected',
+                  verifiedBy,
+                  rejectReason: approve ? undefined : rejectReason || 'Could not match UTR transaction'
+                }
+              : b
+          )
+        };
+      });
+      syncDocToFirestore('bills', billId, {
+        status: approve ? 'paid' : 'rejected',
+        verifiedBy,
+        ...(approve ? {} : { rejectReason: rejectReason || 'Could not match UTR transaction' })
+      });
+      showToast(approve ? 'Payment marked PAID' : 'Payment proof rejected', approve ? 'success' : 'alert');
+    },
+    [commit, showToast]
+  );
+
+  const triggerSOS = useCallback(
+    (type: SOSAlert['type'], message: string) => {
+      const user = state.currentUser;
+      const alert: SOSAlert = {
+        id: generateId('sos'),
+        flatNumber: user?.flatNumber || 'Main',
+        residentName: user?.name || 'Resident',
+        phone: user?.phone || '',
+        type,
+        message,
+        status: 'active',
+        createdAt: Date.now()
+      };
+      commit(
+        (prev) => ({ ...prev, sosAlerts: [alert, ...prev.sosAlerts] }),
+        { kind: 'SOS_TRIGGERED', payload: { flatNumber: alert.flatNumber, type } }
+      );
+      syncDocToFirestore('sosAlerts', alert.id, alert);
+      playAlertSound('sos');
+      showToast('SOS Alert sent to Security Gate & Admin!', 'alert');
+    },
+    [state.currentUser, commit, showToast]
+  );
+
+  const updateSOSStatus = useCallback(
+    (id: string, status: SOSAlert['status']) => {
+      let acknowledgedBy = 'Security';
+      commit((prev) => {
+        acknowledgedBy = prev.currentUser?.name || 'Security';
+        return {
+          ...prev,
+          sosAlerts: prev.sosAlerts.map((a) =>
+            a.id === id ? { ...a, status, acknowledgedBy } : a
+          )
+        };
+      });
+      syncDocToFirestore('sosAlerts', id, { status, acknowledgedBy });
+      showToast(`SOS alert marked ${status}`, 'success');
+    },
+    [commit, showToast]
+  );
+
+  const addFlat = useCallback(
+    (flat: FlatDirectoryItem) => {
+      commit((prev) => ({ ...prev, flats: [flat, ...prev.flats] }));
+      syncDocToFirestore('flats', flat.flatNumber, flat);
+      showToast(`Flat ${flat.flatNumber} added`, 'success');
+    },
+    [commit, showToast]
+  );
+
+  const addVehicleToCurrentUser = useCallback(
+    (number: string, type: 'car' | 'bike') => {
+      commit((prev) => {
+        if (!prev.currentUser) return prev;
+        const veh = { id: generateId('veh'), number: number.toUpperCase(), type };
+        const updatedUser = { ...prev.currentUser, vehicles: [...(prev.currentUser.vehicles || []), veh] };
+        return {
+          ...prev,
+          currentUser: updatedUser,
+          users: prev.users.map((u) => (u.id === updatedUser.id ? updatedUser : u))
+        };
+      });
+      showToast('Vehicle added', 'success');
+    },
+    [commit, showToast]
+  );
+
+  const addFamilyMemberToCurrentUser = useCallback(
+    (name: string, relation: string, phone?: string) => {
+      commit((prev) => {
+        if (!prev.currentUser) return prev;
+        const fam = { id: generateId('fam'), name, relation, phone };
+        const updatedUser = { ...prev.currentUser, family: [...(prev.currentUser.family || []), fam] };
+        return {
+          ...prev,
+          currentUser: updatedUser,
+          users: prev.users.map((u) => (u.id === updatedUser.id ? updatedUser : u))
+        };
+      });
+      showToast('Family member added', 'success');
+    },
+    [commit, showToast]
+  );
+
+  const updateSettings = useCallback(
+    (partial: Partial<SocietySettings>) => {
+      let nextSettings: SocietySettings | undefined;
+      commit((prev) => {
+        nextSettings = { ...prev.settings, ...partial };
+        return { ...prev, settings: nextSettings };
+      });
+      if (nextSettings) syncDocToFirestore('meta', 'settings', nextSettings);
+      showToast('Settings saved', 'success');
+    },
+    [commit, showToast]
+  );
+
+  const pruneOldVisitorPhotos = useCallback(() => {
+    const cutoff = Date.now() - state.settings.photoRetentionDays * 24 * 60 * 60 * 1000;
+    let removed = 0;
+    commit((prev) => ({
+      ...prev,
+      visitors: prev.visitors.map((v) => {
+        if (v.photoDataUrl && v.createdAt < cutoff) {
+          removed += 1;
+          return { ...v, photoDataUrl: undefined };
+        }
+        return v;
+      })
+    }));
+    showToast(
+      removed > 0
+        ? `Cleared ${removed} old visitor photo(s) to free storage`
+        : 'Storage already clean — no expired photos',
+      'info'
+    );
+    return removed;
+  }, [state.settings.photoRetentionDays, commit, showToast]);
+
+  const resetDemoData = useCallback(() => {
+    localStorage.removeItem(STORAGE_KEY);
+    setState({ ...INITIAL_STATE, currentUser: state.currentUser });
+    try {
+      channelRef.current?.postMessage({ type: 'STATE_SYNC', state: INITIAL_STATE });
+    } catch {}
+    showToast('Demo data reset', 'info');
+  }, [state.currentUser, showToast]);
+
+  return (
+    <StoreContext.Provider
+      value={{
+        state,
+        loginAsRole,
+        loginAsUser,
+        registerResident,
+        logout,
+        createVisitorEntry,
+        updateVisitorStatus,
+        verifyPasscodeCheckIn,
+        toggleDailyHelpPresence,
+        addDailyHelp,
+        toggleAssignDailyHelpFlat,
+        addNotice,
+        deleteNotice,
+        addPoll,
+        votePoll,
+        addComplaint,
+        updateComplaint,
+        addBooking,
+        cancelBooking,
+        createBillForAllFlats,
+        submitBillPaymentProof,
+        verifyBillPayment,
+        triggerSOS,
+        updateSOSStatus,
+        addFlat,
+        addVehicleToCurrentUser,
+        addFamilyMemberToCurrentUser,
+        updateSettings,
+        pruneOldVisitorPhotos,
+        resetDemoData,
+        toast,
+        showToast
+      }}
+    >
+      {children}
+    </StoreContext.Provider>
+  );
+};
+
+export function useAppStore(): StoreContextValue {
+  const ctx = useContext(StoreContext);
+  if (!ctx) throw new Error('useAppStore must be used inside AppStoreProvider');
+  return ctx;
+}
