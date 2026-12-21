@@ -8,6 +8,7 @@ import {
   Delete,
   LogIn,
   LogOut,
+  Palette,
   QrCode,
   Search,
   Shield,
@@ -23,6 +24,7 @@ import { cn, compressImageFile, formatRelativeTime, formatTime } from '../lib/ut
 import type { VisitorType } from '../types';
 import { QrScannerModal } from '../components/QrScannerModal';
 import { CameraCaptureModal } from '../components/CameraCaptureModal';
+import { ThemeModal } from '../components/ThemeModal';
 
 type GuardTab = 'verify' | 'entry' | 'inside' | 'help';
 
@@ -44,6 +46,7 @@ export const GuardApp: React.FC = () => {
   const [verifyMsg, setVerifyMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [showScanner, setShowScanner] = useState(false);
   const [showCamera, setShowCamera] = useState(false);
+  const [showTheme, setShowTheme] = useState(false);
   const [search, setSearch] = useState('');
 
   // Walk-in visitor form + Tower (A–E) → Floor (1–7) → Flat (01–04) quick selector
@@ -169,13 +172,22 @@ export const GuardApp: React.FC = () => {
             </div>
           </div>
 
-          <button
-            onClick={logout}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-3 py-2 text-xs font-bold text-white hover:bg-white/20"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            Sign Out
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setShowTheme(true)}
+              className="inline-flex items-center justify-center rounded-xl bg-white/10 p-2 text-white hover:bg-white/20"
+              title="Choose Theme"
+            >
+              <Palette className="h-4 w-4" />
+            </button>
+            <button
+              onClick={logout}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-3 py-2 text-xs font-bold text-white hover:bg-white/20"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              Sign Out
+            </button>
+          </div>
         </div>
       </header>
 
@@ -601,6 +613,9 @@ export const GuardApp: React.FC = () => {
                 </button>
               </div>
             ))}
+            <p className="pb-4 pt-12 text-center text-[10px] font-medium tracking-wide text-slate-400">
+              Developer: Hemant Daukar
+            </p>
           </div>
         )}
       </main>
@@ -641,6 +656,7 @@ export const GuardApp: React.FC = () => {
       </nav>
 
       {showScanner && <QrScannerModal onScan={handleScanSuccess} onClose={() => setShowScanner(false)} />}
+      {showTheme && <ThemeModal onClose={() => setShowTheme(false)} />}
       {showCamera && (
         <CameraCaptureModal
           onCapture={(dataUrl) => {

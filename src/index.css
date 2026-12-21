@@ -2,6 +2,147 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --brand-50: #f0fdfa;
+  --brand-100: #ccfbf1;
+  --brand-200: #99f6e4;
+  --brand-600: #0d9488;
+  --brand-700: #0f766e;
+  --brand-800: #115e59;
+}
+
+/* Dark theme overrides for crisp readable surfaces */
+html.dark body {
+  background-color: #0b1120;
+  color: #f1f5f9;
+}
+html.dark .bg-white,
+html.dark .bg-white\/90,
+html.dark .bg-white\/95 {
+  background-color: #131c31 !important;
+  color: #f1f5f9;
+}
+html.dark .bg-\[\#F4F6F8\],
+html.dark .bg-slate-50,
+html.dark .bg-slate-100 {
+  background-color: #0b1120 !important;
+}
+html.dark .border-slate-200,
+html.dark .border-slate-200\/80,
+html.dark .border-slate-200\/70,
+html.dark .border-slate-100 {
+  border-color: #24324d !important;
+}
+html.dark .text-slate-900,
+html.dark .text-slate-800 {
+  color: #f1f5f9 !important;
+}
+html.dark .text-slate-700,
+html.dark .text-slate-600 {
+  color: #cbd5e1 !important;
+}
+html.dark .text-slate-500 {
+  color: #94a3b8 !important;
+}
+html.dark input,
+html.dark select,
+html.dark textarea {
+  background-color: #0f172a !important;
+  color: #f1f5f9 !important;
+  border-color: #334155 !important;
+}
+html.dark .from-slate-50 {
+  --tw-gradient-from: #0b1120 var(--tw-gradient-from-position) !important;
+}
+html.dark .via-teal-50\/40 {
+  --tw-gradient-via: #0f1f2e var(--tw-gradient-via-position) !important;
+}
+html.dark .to-slate-100 {
+  --tw-gradient-to: #0b1120 var(--tw-gradient-to-position) !important;
+}
+
+/* Accent theme palettes */
+html[data-accent='indigo'] .bg-brand-700,
+html[data-accent='indigo'] .bg-brand-600 {
+  background-color: #4338ca !important;
+}
+html[data-accent='indigo'] .hover\:bg-brand-800:hover {
+  background-color: #3730a3 !important;
+}
+html[data-accent='indigo'] .text-brand-700,
+html[data-accent='indigo'] .text-brand-800 {
+  color: #4338ca !important;
+}
+html[data-accent='indigo'] .bg-brand-50,
+html[data-accent='indigo'] .bg-brand-100 {
+  background-color: #eef2ff !important;
+}
+html[data-accent='indigo'] .border-brand-200,
+html[data-accent='indigo'] .border-brand-300 {
+  border-color: #c7d2fe !important;
+}
+html[data-accent='indigo'] .from-brand-700 {
+  --tw-gradient-from: #4338ca var(--tw-gradient-from-position) !important;
+}
+html[data-accent='indigo'] .to-brand-500,
+html[data-accent='indigo'] .to-brand-600 {
+  --tw-gradient-to: #6366f1 var(--tw-gradient-to-position) !important;
+}
+
+html[data-accent='amber'] .bg-brand-700,
+html[data-accent='amber'] .bg-brand-600 {
+  background-color: #b45309 !important;
+}
+html[data-accent='amber'] .hover\:bg-brand-800:hover {
+  background-color: #92400e !important;
+}
+html[data-accent='amber'] .text-brand-700,
+html[data-accent='amber'] .text-brand-800 {
+  color: #b45309 !important;
+}
+html[data-accent='amber'] .bg-brand-50,
+html[data-accent='amber'] .bg-brand-100 {
+  background-color: #fffbeb !important;
+}
+html[data-accent='amber'] .border-brand-200,
+html[data-accent='amber'] .border-brand-300 {
+  border-color: #fde68a !important;
+}
+html[data-accent='amber'] .from-brand-700 {
+  --tw-gradient-from: #b45309 var(--tw-gradient-from-position) !important;
+}
+html[data-accent='amber'] .to-brand-500,
+html[data-accent='amber'] .to-brand-600 {
+  --tw-gradient-to: #f59e0b var(--tw-gradient-to-position) !important;
+}
+
+html[data-accent='rose'] .bg-brand-700,
+html[data-accent='rose'] .bg-brand-600 {
+  background-color: #be123c !important;
+}
+html[data-accent='rose'] .hover\:bg-brand-800:hover {
+  background-color: #9f1239 !important;
+}
+html[data-accent='rose'] .text-brand-700,
+html[data-accent='rose'] .text-brand-800 {
+  color: #be123c !important;
+}
+html[data-accent='rose'] .bg-brand-50,
+html[data-accent='rose'] .bg-brand-100 {
+  background-color: #fff1f2 !important;
+}
+html[data-accent='rose'] .border-brand-200,
+html[data-accent='rose'] .border-brand-300 {
+  border-color: #fecdd3 !important;
+}
+html[data-accent='rose'] .from-brand-700 {
+  --tw-gradient-from: #be123c var(--tw-gradient-from-position) !important;
+}
+html[data-accent='rose'] .to-brand-500,
+html[data-accent='rose'] .to-brand-600 {
+  --tw-gradient-to: #f43f5e var(--tw-gradient-to-position) !important;
+}
+
 @layer base {
   html,
   body {

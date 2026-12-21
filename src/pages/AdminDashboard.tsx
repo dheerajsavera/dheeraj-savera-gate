@@ -9,6 +9,7 @@ import {
   LogOut,
   Megaphone,
   MessageSquare,
+  Palette,
   Plus,
   RefreshCw,
   Settings,
@@ -21,6 +22,7 @@ import { useAppStore } from '../store/useAppStore';
 import { cn, exportToCsv, formatCurrency, formatRelativeTime, formatTime } from '../lib/utils';
 import type { ComplaintStatus, FlatDirectoryItem, HelpRole, NoticePriority } from '../types';
 import { isFirebaseConfigured } from '../lib/firebase';
+import { ThemeModal } from '../components/ThemeModal';
 
 type AdminTab = 'overview' | 'residents' | 'guards' | 'notices' | 'complaints' | 'billing' | 'staff' | 'settings';
 
@@ -50,6 +52,7 @@ export const AdminDashboard: React.FC = () => {
   } = useAppStore();
 
   const [tab, setTab] = useState<AdminTab>('overview');
+  const [showTheme, setShowTheme] = useState(false);
 
   // Notice form
   const [nTitle, setNTitle] = useState('');
@@ -1213,6 +1216,13 @@ export const AdminDashboard: React.FC = () => {
                 Clean Expired Photos Now
               </button>
               <button
+                onClick={() => setShowTheme(true)}
+                className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+              >
+                <Palette className="h-4 w-4 text-brand-700" />
+                Choose Theme
+              </button>
+              <button
                 onClick={resetDemoData}
                 className="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-bold text-rose-700 hover:bg-rose-100"
               >
@@ -1220,9 +1230,13 @@ export const AdminDashboard: React.FC = () => {
                 Reset Demo Data
               </button>
             </div>
+            <p className="pt-12 text-center text-[10px] font-medium tracking-wide text-slate-400">
+              Developer: Hemant Daukar
+            </p>
           </div>
         )}
       </main>
+      {showTheme && <ThemeModal onClose={() => setShowTheme(false)} />}
     </div>
   );
 };

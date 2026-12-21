@@ -14,6 +14,7 @@ import {
   LogOut,
   MessageSquarePlus,
   Package,
+  Palette,
   Phone,
   Plus,
   QrCode,
@@ -43,6 +44,7 @@ import { registerForPushNotifications } from '../lib/firebase';
 import type { AmenityBooking, ComplaintCategory, MaintenanceBill, SOSAlert, VisitorEntry, VisitorType } from '../types';
 import { QrCodeView } from '../components/QrCodeView';
 import { InstallModal } from '../components/InstallPrompt';
+import { ThemeModal } from '../components/ThemeModal';
 
 type ResTab = 'home' | 'gate' | 'help' | 'community' | 'dues' | 'profile';
 
@@ -91,6 +93,7 @@ export const ResidentApp: React.FC = () => {
   const [activePassModal, setActivePassModal] = useState<VisitorEntry | null>(null);
   const [showSOSModal, setShowSOSModal] = useState(false);
   const [showInstall, setShowInstall] = useState(false);
+  const [showTheme, setShowTheme] = useState(false);
   const [payingBill, setPayingBill] = useState<MaintenanceBill | null>(null);
   const [showComplaintModal, setShowComplaintModal] = useState(false);
   const [showBookingModal, setShowBookingModal] = useState(false);
@@ -970,21 +973,28 @@ export const ResidentApp: React.FC = () => {
               );
             })()}
 
-            {/* Push & Install Actions */}
-            <div className="grid grid-cols-2 gap-3">
+            {/* Push, Install & Theme Actions */}
+            <div className="grid grid-cols-3 gap-2.5">
               <button
                 onClick={handleEnablePush}
-                className="flex items-center justify-center gap-2 rounded-2xl border border-brand-200 bg-brand-50 px-3 py-3 text-xs font-bold text-brand-800 hover:bg-brand-100"
+                className="flex items-center justify-center gap-1.5 rounded-2xl border border-brand-200 bg-brand-50 px-2 py-3 text-xs font-bold text-brand-800 hover:bg-brand-100"
               >
                 <Bell className="h-4 w-4" />
-                Enable Alerts
+                Alerts
+              </button>
+              <button
+                onClick={() => setShowTheme(true)}
+                className="flex items-center justify-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-2 py-3 text-xs font-bold text-slate-800 hover:bg-slate-50"
+              >
+                <Palette className="h-4 w-4 text-brand-700" />
+                Theme
               </button>
               <button
                 onClick={() => setShowInstall(true)}
-                className="flex items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white px-3 py-3 text-xs font-bold text-slate-800 hover:bg-slate-50"
+                className="flex items-center justify-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-2 py-3 text-xs font-bold text-slate-800 hover:bg-slate-50"
               >
                 <Download className="h-4 w-4" />
-                Install App
+                Install
               </button>
             </div>
 
@@ -1069,6 +1079,10 @@ export const ResidentApp: React.FC = () => {
               <LogOut className="h-4 w-4" />
               Sign Out
             </button>
+
+            <p className="pb-4 pt-12 text-center text-[10px] font-medium tracking-wide text-slate-400">
+              Developer: Hemant Daukar
+            </p>
           </div>
         )}
       </main>
@@ -1426,6 +1440,7 @@ export const ResidentApp: React.FC = () => {
       )}
 
       {showInstall && <InstallModal onClose={() => setShowInstall(false)} />}
+      {showTheme && <ThemeModal onClose={() => setShowTheme(false)} />}
     </div>
   );
 };

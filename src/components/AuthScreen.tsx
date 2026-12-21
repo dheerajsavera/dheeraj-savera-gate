@@ -7,6 +7,7 @@ import {
   Lock,
   LogOut,
   Mail,
+  Palette,
   Shield,
   ShieldAlert,
   ShieldCheck,
@@ -24,6 +25,7 @@ import {
 } from '../lib/firebase';
 import { unlockAudio } from '../lib/utils';
 import { InstallModal } from './InstallPrompt';
+import { ThemeModal } from './ThemeModal';
 
 export const AuthScreen: React.FC = () => {
   const {
@@ -38,6 +40,7 @@ export const AuthScreen: React.FC = () => {
     showToast
   } = useAppStore();
   const [showInstall, setShowInstall] = useState(false);
+  const [showTheme, setShowTheme] = useState(false);
   const [authTab, setAuthTab] = useState<'signin' | 'signup'>('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -291,18 +294,30 @@ export const AuthScreen: React.FC = () => {
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-teal-50/40 to-slate-100">
-      <div className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center px-4 py-10">
+    <div className="relative min-h-screen bg-gradient-to-br from-slate-50 via-teal-50/40 to-slate-100">
+      {/* Top-right Theme Toggle button */}
+      <button
+        onClick={() => setShowTheme(true)}
+        className="safe-top fixed right-4 top-4 z-20 inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white/90 px-3 py-1.5 text-xs font-bold text-slate-700 shadow-sm backdrop-blur hover:bg-slate-50"
+        title="Choose Theme"
+      >
+        <Palette className="h-3.5 w-3.5 text-brand-700" />
+        Theme
+      </button>
+
+      <div className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center px-4 pb-6 pt-14">
         {/* Brand Header */}
         <div className="mb-7 flex flex-col items-center text-center">
           <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-700 to-brand-500 shadow-lg shadow-brand-700/25">
             <ShieldCheck className="h-9 w-9 text-white" />
           </div>
-          <h1 className="text-3xl font-extrabold tracking-tight text-slate-900">{APP_CONFIG.appName}</h1>
-          <p className="mt-1 text-sm font-semibold text-slate-600">
-            {state.settings.societyName} • Towers A–E ({APP_CONFIG.floorsPerTower} Floors)
+          <h1 className="text-4xl font-black tracking-tight text-slate-900 sm:text-5xl">
+            {state.settings.societyName}
+          </h1>
+          <p className="mt-1.5 text-xs font-bold uppercase tracking-[0.2em] text-brand-700">
+            {APP_CONFIG.appName} • {APP_CONFIG.tagline}
           </p>
-          <span className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-[11px] font-semibold text-brand-800 shadow-sm ring-1 ring-slate-200">
+          <span className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-[11px] font-semibold text-brand-800 shadow-sm ring-1 ring-slate-200">
             <Lock className="h-3 w-3 text-brand-700" />
             Private Society Access • Admin-Verified Only
           </span>
@@ -488,9 +503,14 @@ export const AuthScreen: React.FC = () => {
             Install App on iPhone or Android
           </button>
         </div>
+
+        <p className="mt-auto pt-12 text-center text-[10px] font-medium tracking-wide text-slate-400">
+          Developer: Hemant Daukar
+        </p>
       </div>
 
       {showInstall && <InstallModal onClose={() => setShowInstall(false)} />}
+      {showTheme && <ThemeModal onClose={() => setShowTheme(false)} />}
     </div>
   );
 };
