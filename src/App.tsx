@@ -8,10 +8,10 @@ import { IncomingCallOverlay } from './components/IncomingCallOverlay';
 import { cn } from './lib/utils';
 
 const AppContent: React.FC = () => {
-  const { state, toast } = useAppStore();
+  const { state, authLoading, unauthorizedEmail, toast } = useAppStore();
 
   const renderScreen = () => {
-    if (!state.currentUser) return <AuthScreen />;
+    if (authLoading || unauthorizedEmail || !state.currentUser) return <AuthScreen />;
     if (state.currentUser.role === 'guard') return <GuardApp />;
     if (state.currentUser.role === 'admin') return <AdminDashboard />;
     return <ResidentApp />;

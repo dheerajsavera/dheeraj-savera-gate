@@ -12,16 +12,17 @@ import {
   Plus,
   RefreshCw,
   Settings,
+  Shield,
   Trash2,
   Users,
   XCircle
 } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { cn, exportToCsv, formatCurrency, formatRelativeTime, formatTime } from '../lib/utils';
-import type { ComplaintStatus, HelpRole, NoticePriority } from '../types';
+import type { ComplaintStatus, FlatDirectoryItem, HelpRole, NoticePriority } from '../types';
 import { isFirebaseConfigured } from '../lib/firebase';
 
-type AdminTab = 'overview' | 'residents' | 'notices' | 'complaints' | 'billing' | 'staff' | 'settings';
+type AdminTab = 'overview' | 'residents' | 'guards' | 'notices' | 'complaints' | 'billing' | 'staff' | 'settings';
 
 export const AdminDashboard: React.FC = () => {
   const {
@@ -34,6 +35,10 @@ export const AdminDashboard: React.FC = () => {
     createBillForAllFlats,
     verifyBillPayment,
     addFlat,
+    updateFlat,
+    addGuard,
+    deleteGuard,
+    seedCloudDirectory,
     addDailyHelp,
     updateSOSStatus,
     updateSettings,
@@ -58,11 +63,20 @@ export const AdminDashboard: React.FC = () => {
   const [billAmount, setBillAmount] = useState('3500');
   const [billDue, setBillDue] = useState('2027-01-31');
 
-  // Flat form
+  // Flat form + search + inline edit
   const [fNum, setFNum] = useState('');
   const [fOwner, setFOwner] = useState('');
   const [fPhone, setFPhone] = useState('');
+  const [fEmail, setFEmail] = useState('');
   const [fOcc, setFOcc] = useState<'Owner' | 'Tenant' | 'Vacant'>('Owner');
+  const [flatSearch, setFlatSearch] = useState('');
+  const [editingFlat, setEditingFlat] = useState<FlatDirectoryItem | null>(null);
+
+  // Guard account form
+  const [gName, setGName] = useState('');
+  const [gEmail, setGEmail] = useState('');
+  const [gPhone, setGPhone] = useState('');
+  const [gGate, setGGate] = useState('Main Gate #1');
 
   // Staff form
   const [sName, setSName] = useState('');
@@ -113,6 +127,7 @@ export const AdminDashboard: React.FC = () => {
   const navItems: { id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }[] = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     { id: 'residents', label: 'Flats & Residents', icon: Building2 },
+    { id: 'guards', label: 'Security Guards', icon: Shield, badge: state.guards.length },
     { id: 'notices', label: 'Notices & Polls', icon: Megaphone },
     { id: 'complaints', label: 'Helpdesk', icon: MessageSquare, badge: kpis.openTickets },
     { id: 'billing', label: 'Zero-Fee Billing', icon: IndianRupee, badge: kpis.pendingProofs },
@@ -181,7 +196,7 @@ export const AdminDashboard: React.FC = () => {
             className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
           >
             <LogOut className="h-3.5 w-3.5" />
-            Switch Role / Sign Out
+            Sign Out
           </button>
         </div>
       </aside>
@@ -305,22 +320,28 @@ export const AdminDashboard: React.FC = () => {
           </div>
         )}
 
-        {/* FLATS & RESIDENTS */}
+        {/* FLATS & RESIDENTS (Admin-only add/edit resident details, phone & login email) */}
         {tab === 'residents' && (
-          <div className="space-y-6">
-            <h1 className="text-2xl font-extrabold text-slate-900">Flats &amp; Residents</h1>
+          <div className="space-y-5">
+            <div>
+              <h1 className="text-2xl font-extrabold text-slate-900">Flats &amp; Residents</h1>
+              <p className="text-sm text-slate-500">
+                Only Admin can add/edit residents. Once you save an owner&apos;s Gmail here, signing in automatically
+                shows them <strong>their own flat only</strong>.
+              </p>
+            </div>
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!fNum.trim() || !fOwner.trim()) return;
+                if (!fNum.trim() || !fOwner.trim() || !fEmail.trim()) return;
                 const clean = fNum.trim().toUpperCase();
                 addFlat({
                   flatNumber: clean,
                   tower: clean.split('-')[0] || 'A',
                   floor: parseInt(clean.split('-')[1]?.[0] || '1', 10) || 1,
                   ownerName: fOwner.trim(),
-                  phone: fPhone.trim() || '+91 98000 00000',
-                  email: `${fOwner.trim().toLowerCase().replace(/\s+/g, '.')}@resident.local`,
+                  phone: fPhone.trim() || '+91 98200 00000',
+                  email: fEmail.trim().toLowerCase(),
                   occupancy: fOcc,
                   membersCount: fOcc === 'Vacant' ? 0 : 2,
                   vehicles: []
@@ -328,14 +349,15 @@ export const AdminDashboard: React.FC = () => {
                 setFNum('');
                 setFOwner('');
                 setFPhone('');
+                setFEmail('');
               }}
-              className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-soft sm:grid-cols-5"
+              className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-soft sm:grid-cols-6"
             >
               <input
                 required
                 value={fNum}
                 onChange={(e) => setFNum(e.target.value)}
-                placeholder="Flat (e.g. A-501)"
+                placeholder="Flat (e.g. A-101)"
                 className="rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-sky-600"
               />
               <input
@@ -343,6 +365,14 @@ export const AdminDashboard: React.FC = () => {
                 value={fOwner}
                 onChange={(e) => setFOwner(e.target.value)}
                 placeholder="Resident Name"
+                className="rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-sky-600"
+              />
+              <input
+                required
+                type="email"
+                value={fEmail}
+                onChange={(e) => setFEmail(e.target.value)}
+                placeholder="Login Gmail *"
                 className="rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-sky-600"
               />
               <input
@@ -362,9 +392,16 @@ export const AdminDashboard: React.FC = () => {
               </select>
               <button className="inline-flex items-center justify-center gap-1 rounded-xl bg-sky-700 px-4 py-2 text-xs font-bold text-white">
                 <Plus className="h-4 w-4" />
-                Add Flat
+                Save Flat
               </button>
             </form>
+
+            <input
+              value={flatSearch}
+              onChange={(e) => setFlatSearch(e.target.value)}
+              placeholder="Search flat (e.g. A-101), name, email or phone..."
+              className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs outline-none focus:border-sky-600"
+            />
 
             <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-soft">
               <table className="w-full text-left text-xs">
@@ -372,27 +409,193 @@ export const AdminDashboard: React.FC = () => {
                   <tr>
                     <th className="px-4 py-3 font-bold">Flat</th>
                     <th className="px-4 py-3 font-bold">Resident</th>
+                    <th className="px-4 py-3 font-bold">Login Email</th>
                     <th className="px-4 py-3 font-bold">Phone</th>
                     <th className="px-4 py-3 font-bold">Occupancy</th>
-                    <th className="px-4 py-3 font-bold">Vehicles</th>
+                    <th className="px-4 py-3 font-bold">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {state.flats.map((f) => (
-                    <tr key={f.flatNumber} className="hover:bg-slate-50/70">
-                      <td className="px-4 py-3 font-extrabold text-slate-900">{f.flatNumber}</td>
-                      <td className="px-4 py-3 font-medium text-slate-800">{f.ownerName}</td>
-                      <td className="px-4 py-3 text-slate-600">{f.phone}</td>
-                      <td className="px-4 py-3">
-                        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-semibold text-slate-700">
-                          {f.occupancy}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 font-mono text-slate-500">{f.vehicles.join(', ') || '—'}</td>
-                    </tr>
-                  ))}
+                  {state.flats
+                    .filter((f) =>
+                      `${f.flatNumber} ${f.ownerName} ${f.email} ${f.phone}`
+                        .toLowerCase()
+                        .includes(flatSearch.toLowerCase())
+                    )
+                    .map((f) => (
+                      <tr key={f.flatNumber} className="hover:bg-slate-50/70">
+                        <td className="px-4 py-3 font-extrabold text-slate-900">{f.flatNumber}</td>
+                        <td className="px-4 py-3 font-medium text-slate-800">{f.ownerName}</td>
+                        <td className="px-4 py-3 text-slate-600">{f.email}</td>
+                        <td className="px-4 py-3 text-slate-600">{f.phone}</td>
+                        <td className="px-4 py-3">
+                          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-semibold text-slate-700">
+                            {f.occupancy}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3">
+                          <button
+                            onClick={() => setEditingFlat(f)}
+                            className="rounded-lg bg-sky-50 px-2.5 py-1 font-bold text-sky-700 hover:bg-sky-100"
+                          >
+                            Edit
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
                 </tbody>
               </table>
+            </div>
+
+            {editingFlat && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    updateFlat(editingFlat.flatNumber, {
+                      ownerName: editingFlat.ownerName,
+                      email: editingFlat.email,
+                      phone: editingFlat.phone,
+                      occupancy: editingFlat.occupancy
+                    });
+                    setEditingFlat(null);
+                  }}
+                  className="w-full max-w-md space-y-3 rounded-3xl bg-white p-6 shadow-2xl"
+                >
+                  <h3 className="text-lg font-extrabold text-slate-900">Edit Flat {editingFlat.flatNumber}</h3>
+                  <input
+                    required
+                    value={editingFlat.ownerName}
+                    onChange={(e) => setEditingFlat({ ...editingFlat, ownerName: e.target.value })}
+                    placeholder="Owner / Tenant Name"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm"
+                  />
+                  <input
+                    required
+                    type="email"
+                    value={editingFlat.email}
+                    onChange={(e) => setEditingFlat({ ...editingFlat, email: e.target.value })}
+                    placeholder="Owner Login Gmail"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm"
+                  />
+                  <input
+                    required
+                    value={editingFlat.phone}
+                    onChange={(e) => setEditingFlat({ ...editingFlat, phone: e.target.value })}
+                    placeholder="Phone Number"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm"
+                  />
+                  <select
+                    value={editingFlat.occupancy}
+                    onChange={(e) =>
+                      setEditingFlat({ ...editingFlat, occupancy: e.target.value as 'Owner' | 'Tenant' | 'Vacant' })
+                    }
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm"
+                  >
+                    <option value="Owner">Owner</option>
+                    <option value="Tenant">Tenant</option>
+                    <option value="Vacant">Vacant</option>
+                  </select>
+                  <div className="flex gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingFlat(null)}
+                      className="flex-1 rounded-xl border border-slate-200 py-2.5 text-xs font-bold text-slate-700"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="flex-1 rounded-xl bg-sky-700 py-2.5 text-xs font-bold text-white"
+                    >
+                      Save Flat
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* SECURITY GUARDS (Admin-only guard access control) */}
+        {tab === 'guards' && (
+          <div className="space-y-5">
+            <div>
+              <h1 className="text-2xl font-extrabold text-slate-900">Security Guards</h1>
+              <p className="text-sm text-slate-500">
+                Guards added here are <strong>locked strictly to the Security Guard screen</strong> — they cannot view
+                Admin, billing, or switch portals.
+              </p>
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!gName.trim() || !gEmail.trim()) return;
+                addGuard({
+                  name: gName.trim(),
+                  email: gEmail.trim().toLowerCase(),
+                  phone: gPhone.trim() || '+91 98200 00112',
+                  gateName: gGate.trim() || 'Main Gate #1'
+                });
+                setGName('');
+                setGEmail('');
+                setGPhone('');
+              }}
+              className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-soft sm:grid-cols-5"
+            >
+              <input
+                required
+                value={gName}
+                onChange={(e) => setGName(e.target.value)}
+                placeholder="Guard Name"
+                className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
+              />
+              <input
+                required
+                type="email"
+                value={gEmail}
+                onChange={(e) => setGEmail(e.target.value)}
+                placeholder="Guard Login Gmail *"
+                className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
+              />
+              <input
+                value={gPhone}
+                onChange={(e) => setGPhone(e.target.value)}
+                placeholder="Phone"
+                className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
+              />
+              <input
+                value={gGate}
+                onChange={(e) => setGGate(e.target.value)}
+                placeholder="Gate Name"
+                className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
+              />
+              <button className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white">
+                + Add Guard
+              </button>
+            </form>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              {state.guards.map((g) => (
+                <div
+                  key={g.id}
+                  className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-soft"
+                >
+                  <div>
+                    <p className="text-sm font-extrabold text-slate-900">{g.name}</p>
+                    <p className="text-xs text-slate-600">{g.email}</p>
+                    <p className="text-[11px] text-slate-500">
+                      {g.gateName} • {g.phone}
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => deleteGuard(g.id)}
+                    className="inline-flex items-center gap-1 rounded-xl bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" /> Revoke
+                  </button>
+                </div>
+              ))}
             </div>
           </div>
         )}
@@ -816,6 +1019,13 @@ export const AdminDashboard: React.FC = () => {
             </div>
 
             <div className="flex flex-wrap gap-3">
+              <button
+                onClick={seedCloudDirectory}
+                className="inline-flex items-center gap-2 rounded-xl bg-sky-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-sky-800"
+              >
+                <RefreshCw className="h-4 w-4" />
+                Sync All 140 Flats &amp; Guards to Firebase
+              </button>
               <button
                 onClick={pruneOldVisitorPhotos}
                 className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"

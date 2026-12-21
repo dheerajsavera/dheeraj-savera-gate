@@ -5,6 +5,8 @@ export const APP_CONFIG = {
   societyId: 'dheeraj-savera',
   societyName: 'Dheeraj Savera',
   city: 'Mumbai',
+  // Super Admin email(s) — only these accounts can access Admin Dashboard & add residents/guards
+  superAdminEmails: ['dheerajsavera.chs@gmail.com'] as string[],
   towers: ['A', 'B', 'C', 'D', 'E'] as const,
   floorsPerTower: 7,
   flatsPerFloor: 4, // default fallback

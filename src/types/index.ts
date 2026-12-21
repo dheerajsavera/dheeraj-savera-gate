@@ -178,6 +178,16 @@ export interface SocietySettings {
   towerFlatsPerFloor?: Record<string, number>;
 }
 
+export interface GuardProfile {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  gateName: string;
+  active: boolean;
+  createdAt: number;
+}
+
 export interface AppState {
   currentUser: UserProfile | null;
   visitors: VisitorEntry[];
@@ -189,6 +199,7 @@ export interface AppState {
   bills: MaintenanceBill[];
   sosAlerts: SOSAlert[];
   flats: FlatDirectoryItem[];
+  guards: GuardProfile[];
   settings: SocietySettings;
   users: UserProfile[];
 }

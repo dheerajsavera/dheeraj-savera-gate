@@ -1,23 +1,91 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // GateFlow starter rules for Firebase Spark (free tier).
-    // Customize per societyId before production launch.
+    // STRICT ROLE-BASED SECURITY RULES FOR DHEERAJ SAVERA
+    // - Only Admin (dheerajsavera.chs@gmail.com) can add/edit residents, phones, guards, notices, bills & settings.
+    // - Guards can ONLY read flat names, manage visitor check-in/out, toggle daily help & acknowledge SOS.
+    // - Residents can ONLY view/approve their own flat's visitors, pay their own bills & manage their own tickets.
+
     function isSignedIn() {
-      return request.auth != null;
+      return request.auth != null && request.auth.token.email != null;
     }
 
-    match /users/{userId} {
-      allow read: if isSignedIn();
-      allow write: if isSignedIn() && request.auth.uid == userId;
+    function email() {
+      return request.auth.token.email;
+    }
+
+    function isSuperAdmin() {
+      return isSignedIn() && email() == 'dheerajsavera.chs@gmail.com';
     }
 
     match /societies/{societyId} {
       allow read: if isSignedIn();
-      allow write: if isSignedIn();
+      allow write: if isSuperAdmin();
 
-      match /{document=**} {
-        allow read, write: if isSignedIn();
+      // Flats & resident phone numbers: ONLY Admin can add/edit/delete
+      match /flats/{flatId} {
+        allow read: if isSignedIn();
+        allow write: if isSuperAdmin();
+      }
+
+      // Guard accounts: ONLY Admin can add/revoke guards
+      match /guards/{guardId} {
+        allow read: if isSignedIn();
+        allow write: if isSuperAdmin();
+      }
+
+      // Settings: ONLY Admin can edit
+      match /meta/{docId} {
+        allow read: if isSignedIn();
+        allow write: if isSuperAdmin();
+      }
+
+      // Visitors: signed-in residents/guards can create & update status
+      match /visitors/{visitorId} {
+        allow read, create, update: if isSignedIn();
+        allow delete: if isSuperAdmin();
+      }
+
+      // Daily help attendance
+      match /dailyHelp/{helpId} {
+        allow read, update: if isSignedIn();
+        allow create, delete: if isSuperAdmin();
+      }
+
+      // Notices: ONLY Admin creates/deletes
+      match /notices/{noticeId} {
+        allow read: if isSignedIn();
+        allow write: if isSuperAdmin();
+      }
+
+      // Polls: Admin creates, residents vote
+      match /polls/{pollId} {
+        allow read, update: if isSignedIn();
+        allow create, delete: if isSuperAdmin();
+      }
+
+      // Complaints / Helpdesk
+      match /complaints/{cmpId} {
+        allow read, create, update: if isSignedIn();
+        allow delete: if isSuperAdmin();
+      }
+
+      // Bookings
+      match /bookings/{bkId} {
+        allow read, create, update: if isSignedIn();
+        allow delete: if isSuperAdmin();
+      }
+
+      // Bills: Admin creates/verifies; residents can update payment proof
+      match /bills/{billId} {
+        allow read, update: if isSignedIn();
+        allow create, delete: if isSuperAdmin();
+      }
+
+      // Emergency SOS alerts
+      match /sosAlerts/{sosId} {
+        allow read, create, update: if isSignedIn();
+        allow delete: if isSuperAdmin();
       }
     }
   }

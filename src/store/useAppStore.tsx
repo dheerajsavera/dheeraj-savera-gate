@@ -7,6 +7,7 @@ import type {
   ComplaintStatus,
   DailyHelp,
   FlatDirectoryItem,
+  GuardProfile,
   MaintenanceBill,
   Notice,
   Poll,
@@ -18,11 +19,17 @@ import type {
   VisitorStatus
 } from '../types';
 import { generateId, generatePasscode, getInitials, playAlertSound, stopContinuousRing } from '../lib/utils';
-import { getFirebaseServices, isFirebaseConfigured, showLocalBrowserNotification } from '../lib/firebase';
+import {
+  getFirebaseServices,
+  isFirebaseConfigured,
+  logoutFirebase,
+  onAuthStateChanged,
+  showLocalBrowserNotification
+} from '../lib/firebase';
 import { APP_CONFIG } from '../config/app';
 import { collection, deleteDoc, doc, onSnapshot, setDoc, updateDoc } from 'firebase/firestore';
 
-const STORAGE_KEY = 'dheeraj_savera_state_v2';
+const STORAGE_KEY = 'dheeraj_savera_state_v3';
 const CHANNEL_NAME = 'dheeraj_savera_realtime_sync';
 const SOCIETY_PATH = `societies/${APP_CONFIG.societyId}`;
 
@@ -71,6 +78,8 @@ async function triggerPushReminderWebhook(visitor: VisitorEntry): Promise<void> 
 
 interface StoreContextValue {
   state: AppState;
+  authLoading: boolean;
+  unauthorizedEmail: string | null;
   loginAsRole: (role: UserRole) => void;
   loginAsUser: (userId: string) => void;
   registerResident: (data: { name: string; email: string; phone: string; tower: string; flatNumber: string }) => void;
@@ -103,8 +112,12 @@ interface StoreContextValue {
   // SOS
   triggerSOS: (type: SOSAlert['type'], message: string) => void;
   updateSOSStatus: (id: string, status: SOSAlert['status']) => void;
-  // Flats & User Profile
+  // Flats, Guards & User Profile (Admin-only mutations)
   addFlat: (flat: FlatDirectoryItem) => void;
+  updateFlat: (flatNumber: string, partial: Partial<FlatDirectoryItem>) => void;
+  addGuard: (data: Omit<GuardProfile, 'id' | 'createdAt' | 'active'>) => void;
+  deleteGuard: (id: string) => void;
+  seedCloudDirectory: () => Promise<void>;
   addVehicleToCurrentUser: (number: string, type: 'car' | 'bike') => void;
   addFamilyMemberToCurrentUser: (name: string, relation: string, phone?: string) => void;
   updateSettings: (partial: Partial<SocietySettings>) => void;
@@ -124,6 +137,7 @@ function loadState(): AppState {
     return {
       ...INITIAL_STATE,
       ...parsed,
+      guards: parsed.guards || INITIAL_STATE.guards,
       settings: { ...INITIAL_STATE.settings, ...(parsed.settings || {}) }
     };
   } catch {
@@ -133,6 +147,10 @@ function loadState(): AppState {
 
 export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [state, setState] = useState<AppState>(loadState);
+  const [authLoading, setAuthLoading] = useState<boolean>(isFirebaseConfigured);
+  const [unauthorizedEmail, setUnauthorizedEmail] = useState<string | null>(null);
+  const [firebaseEmail, setFirebaseEmail] = useState<string | null>(null);
+  const [firebaseUid, setFirebaseUid] = useState<string | null>(null);
   const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' | 'alert' } | null>(null);
   const channelRef = useRef<BroadcastChannel | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -223,7 +241,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       colName: string,
       key: keyof Pick<
         AppState,
-        'visitors' | 'dailyHelp' | 'notices' | 'polls' | 'complaints' | 'bookings' | 'bills' | 'sosAlerts' | 'flats'
+        'visitors' | 'dailyHelp' | 'notices' | 'polls' | 'complaints' | 'bookings' | 'bills' | 'sosAlerts' | 'flats' | 'guards'
       >,
       sortByCreated = false
     ) => {
@@ -250,13 +268,124 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       bindCollection<AmenityBooking>('bookings', 'bookings', true),
       bindCollection<MaintenanceBill>('bills', 'bills'),
       bindCollection<SOSAlert>('sosAlerts', 'sosAlerts', true),
-      bindCollection<FlatDirectoryItem>('flats', 'flats')
+      bindCollection<FlatDirectoryItem>('flats', 'flats'),
+      bindCollection<GuardProfile>('guards', 'guards')
     ];
+
+    const settingsUnsub = onSnapshot(doc(db, SOCIETY_PATH, 'meta', 'settings'), (snap) => {
+      if (snap.exists()) {
+        setState((prev) => ({
+          ...prev,
+          settings: { ...prev.settings, ...(snap.data() as Partial<SocietySettings>) }
+        }));
+      }
+    });
 
     return () => {
       unsubs.forEach((u) => u());
+      settingsUnsub();
     };
   }, []);
+
+  // Listen to real Firebase Auth state (only active when Firebase is configured)
+  useEffect(() => {
+    if (!isFirebaseConfigured) return;
+    const { auth } = getFirebaseServices();
+    if (!auth) {
+      setAuthLoading(false);
+      return;
+    }
+
+    const unsub = onAuthStateChanged(auth, (fbUser) => {
+      if (!fbUser || !fbUser.email) {
+        setFirebaseEmail(null);
+        setFirebaseUid(null);
+        setUnauthorizedEmail(null);
+        setState((prev) => ({ ...prev, currentUser: null }));
+        setAuthLoading(false);
+        return;
+      }
+      setFirebaseEmail(fbUser.email.toLowerCase());
+      setFirebaseUid(fbUser.uid);
+      setAuthLoading(false);
+    });
+
+    return () => unsub();
+  }, []);
+
+  // Strict Role Resolution: Admin (superAdminEmails) > Guard (Admin-added) > Resident (Admin-added flat email) > Blocked
+  useEffect(() => {
+    if (!isFirebaseConfigured || !firebaseEmail) return;
+
+    const emailLower = firebaseEmail.toLowerCase();
+    const isAdmin = APP_CONFIG.superAdminEmails.map((e) => e.toLowerCase()).includes(emailLower);
+
+    if (isAdmin) {
+      setUnauthorizedEmail(null);
+      setState((prev) => ({
+        ...prev,
+        currentUser: {
+          id: firebaseUid || 'usr_super_admin',
+          name: 'Society Admin',
+          email: firebaseEmail,
+          phone: APP_CONFIG.securityDeskPhone,
+          role: 'admin',
+          avatarInitials: 'AD',
+          avatarColor: '#0369A1'
+        }
+      }));
+      return;
+    }
+
+    const matchedGuard = state.guards.find((g) => g.active && g.email.toLowerCase() === emailLower);
+    if (matchedGuard) {
+      setUnauthorizedEmail(null);
+      setState((prev) => ({
+        ...prev,
+        currentUser: {
+          id: matchedGuard.id,
+          name: matchedGuard.name,
+          email: matchedGuard.email,
+          phone: matchedGuard.phone,
+          role: 'guard',
+          gateName: matchedGuard.gateName,
+          avatarInitials: getInitials(matchedGuard.name),
+          avatarColor: '#1E293B'
+        }
+      }));
+      return;
+    }
+
+    const matchedFlat = state.flats.find((f) => f.email.toLowerCase() === emailLower);
+    if (matchedFlat) {
+      setUnauthorizedEmail(null);
+      setState((prev) => ({
+        ...prev,
+        currentUser: {
+          id: firebaseUid || `flat_${matchedFlat.flatNumber}`,
+          name: matchedFlat.ownerName,
+          email: matchedFlat.email,
+          phone: matchedFlat.phone,
+          role: 'resident',
+          tower: matchedFlat.tower,
+          flatNumber: matchedFlat.flatNumber,
+          avatarInitials: getInitials(matchedFlat.ownerName),
+          avatarColor: '#0F766E',
+          vehicles: matchedFlat.vehicles.map((num, idx) => ({
+            id: `v_${idx}`,
+            number: num,
+            type: 'car' as const
+          })),
+          family: []
+        }
+      }));
+      return;
+    }
+
+    // Signed in via Firebase, but NOT registered by Admin yet -> strictly deny access!
+    setUnauthorizedEmail(firebaseEmail);
+    setState((prev) => ({ ...prev, currentUser: null }));
+  }, [firebaseEmail, firebaseUid, state.flats, state.guards]);
 
   // Also persist on login/logout without overwriting other tabs' active user
   const updateLocalCurrentUser = useCallback((user: UserProfile | null) => {
@@ -331,6 +460,10 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
 
   const logout = useCallback(() => {
+    setUnauthorizedEmail(null);
+    if (isFirebaseConfigured) {
+      logoutFirebase().catch(() => {});
+    }
     updateLocalCurrentUser(null);
   }, [updateLocalCurrentUser]);
 
@@ -764,12 +897,79 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const addFlat = useCallback(
     (flat: FlatDirectoryItem) => {
-      commit((prev) => ({ ...prev, flats: [flat, ...prev.flats] }));
-      syncDocToFirestore('flats', flat.flatNumber, flat);
-      showToast(`Flat ${flat.flatNumber} added`, 'success');
+      const normalized = { ...flat, flatNumber: flat.flatNumber.trim().toUpperCase(), email: flat.email.trim().toLowerCase() };
+      commit((prev) => ({
+        ...prev,
+        flats: [normalized, ...prev.flats.filter((f) => f.flatNumber !== normalized.flatNumber)]
+      }));
+      syncDocToFirestore('flats', normalized.flatNumber, normalized);
+      showToast(`Flat ${normalized.flatNumber} saved`, 'success');
     },
     [commit, showToast]
   );
+
+  const updateFlat = useCallback(
+    (flatNumber: string, partial: Partial<FlatDirectoryItem>) => {
+      let updated: FlatDirectoryItem | undefined;
+      commit((prev) => ({
+        ...prev,
+        flats: prev.flats.map((f) => {
+          if (f.flatNumber !== flatNumber) return f;
+          updated = {
+            ...f,
+            ...partial,
+            email: (partial.email ?? f.email).trim().toLowerCase()
+          };
+          return updated;
+        })
+      }));
+      if (updated) syncDocToFirestore('flats', flatNumber, updated);
+      showToast(`Updated Flat ${flatNumber}`, 'success');
+    },
+    [commit, showToast]
+  );
+
+  const addGuard = useCallback(
+    (data: Omit<GuardProfile, 'id' | 'createdAt' | 'active'>) => {
+      const guard: GuardProfile = {
+        ...data,
+        id: generateId('grd'),
+        email: data.email.trim().toLowerCase(),
+        active: true,
+        createdAt: Date.now()
+      };
+      commit((prev) => ({ ...prev, guards: [guard, ...prev.guards] }));
+      syncDocToFirestore('guards', guard.id, guard);
+      showToast(`Guard ${guard.name} added! They can now sign in with ${guard.email}`, 'success');
+    },
+    [commit, showToast]
+  );
+
+  const deleteGuard = useCallback(
+    (id: string) => {
+      commit((prev) => ({ ...prev, guards: prev.guards.filter((g) => g.id !== id) }));
+      deleteDocFromFirestore('guards', id);
+      showToast('Guard access revoked', 'info');
+    },
+    [commit, showToast]
+  );
+
+  const seedCloudDirectory = useCallback(async () => {
+    if (!isFirebaseConfigured) {
+      showToast('Connect Firebase first', 'info');
+      return;
+    }
+    try {
+      await Promise.all([
+        ...state.flats.map((f) => syncDocToFirestore('flats', f.flatNumber, f)),
+        ...state.guards.map((g) => syncDocToFirestore('guards', g.id, g)),
+        syncDocToFirestore('meta', 'settings', state.settings)
+      ]);
+      showToast(`Synced ${state.flats.length} flats & ${state.guards.length} guards to Firebase!`, 'success');
+    } catch {
+      showToast('Sync failed — check Firestore rules', 'alert');
+    }
+  }, [state.flats, state.guards, state.settings, showToast]);
 
   const addVehicleToCurrentUser = useCallback(
     (number: string, type: 'car' | 'bike') => {
@@ -853,6 +1053,8 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     <StoreContext.Provider
       value={{
         state,
+        authLoading,
+        unauthorizedEmail,
         loginAsRole,
         loginAsUser,
         registerResident,
@@ -877,6 +1079,10 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         triggerSOS,
         updateSOSStatus,
         addFlat,
+        updateFlat,
+        addGuard,
+        deleteGuard,
+        seedCloudDirectory,
         addVehicleToCurrentUser,
         addFamilyMemberToCurrentUser,
         updateSettings,

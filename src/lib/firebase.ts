@@ -1,5 +1,16 @@
 import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
-import { getAuth, type Auth } from 'firebase/auth';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  sendPasswordResetEmail,
+  type Auth,
+  type User as FirebaseUser
+} from 'firebase/auth';
 import { getFirestore, type Firestore } from 'firebase/firestore';
 import { getMessaging, getToken, isSupported, type Messaging } from 'firebase/messaging';
 import { Capacitor } from '@capacitor/core';
@@ -32,6 +43,43 @@ export function getFirebaseServices() {
   }
   return { app, auth, db };
 }
+
+export async function loginWithGoogle(): Promise<FirebaseUser> {
+  const { auth: fbAuth } = getFirebaseServices();
+  if (!fbAuth) throw new Error('Firebase Auth is not configured.');
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  const cred = await signInWithPopup(fbAuth, provider);
+  return cred.user;
+}
+
+export async function loginWithEmailPassword(email: string, password: string): Promise<FirebaseUser> {
+  const { auth: fbAuth } = getFirebaseServices();
+  if (!fbAuth) throw new Error('Firebase Auth is not configured.');
+  const cred = await signInWithEmailAndPassword(fbAuth, email.trim(), password);
+  return cred.user;
+}
+
+export async function createEmailPasswordAccount(email: string, password: string): Promise<FirebaseUser> {
+  const { auth: fbAuth } = getFirebaseServices();
+  if (!fbAuth) throw new Error('Firebase Auth is not configured.');
+  const cred = await createUserWithEmailAndPassword(fbAuth, email.trim(), password);
+  return cred.user;
+}
+
+export async function resetUserPassword(email: string): Promise<void> {
+  const { auth: fbAuth } = getFirebaseServices();
+  if (!fbAuth) throw new Error('Firebase Auth is not configured.');
+  await sendPasswordResetEmail(fbAuth, email.trim());
+}
+
+export async function logoutFirebase(): Promise<void> {
+  const { auth: fbAuth } = getFirebaseServices();
+  if (!fbAuth) return;
+  await signOut(fbAuth);
+}
+
+export { onAuthStateChanged, type FirebaseUser };
 
 /**
  * Unified push notification setup:

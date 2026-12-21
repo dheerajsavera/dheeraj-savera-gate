@@ -110,6 +110,17 @@ export const INITIAL_STATE: AppState = {
     soundAlertsEnabled: true,
     towerFlatsPerFloor: { ...APP_CONFIG.towerFlatsPerFloor }
   },
+  guards: [
+    {
+      id: 'grd_1',
+      name: 'Ramesh Kumar',
+      email: 'maingate@dheerajsavera.local',
+      phone: '+91 98200 00112',
+      gateName: 'Main Gate #1',
+      active: true,
+      createdAt: now - 30 * day
+    }
+  ],
   flats: generateInitialFlats(),
   visitors: [
     {

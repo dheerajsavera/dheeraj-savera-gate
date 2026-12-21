@@ -1031,7 +1031,7 @@ export const ResidentApp: React.FC = () => {
               className="flex w-full items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold text-rose-600 hover:bg-rose-50"
             >
               <LogOut className="h-4 w-4" />
-              Switch Role / Sign Out
+              Sign Out
             </button>
           </div>
         )}
