@@ -312,10 +312,10 @@ export const AuthScreen: React.FC = () => {
             <ShieldCheck className="h-9 w-9 text-white" />
           </div>
           <h1 className="text-4xl font-black tracking-tight text-slate-900 sm:text-5xl">
-            {state.settings.societyName}
+            {APP_CONFIG.appName}
           </h1>
-          <p className="mt-1.5 text-xs font-bold uppercase tracking-[0.2em] text-brand-700">
-            {APP_CONFIG.appName} • {APP_CONFIG.tagline}
+          <p className="mt-1.5 text-lg font-bold tracking-wide text-brand-700">
+            {state.settings.societyName}
           </p>
           <span className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-[11px] font-semibold text-brand-800 shadow-sm ring-1 ring-slate-200">
             <Lock className="h-3 w-3 text-brand-700" />
