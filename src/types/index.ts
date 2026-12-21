@@ -156,6 +156,26 @@ export interface SOSAlert {
   acknowledgedBy?: string;
 }
 
+export interface PastResidentRecord {
+  name: string;
+  email: string;
+  phone: string;
+  occupancy: 'Owner' | 'Rented';
+  movedOutAt: number;
+}
+
+export interface AccessRequest {
+  id: string;
+  flatNumber: string;
+  tower: string;
+  name: string;
+  email: string;
+  phone: string;
+  occupancy: 'Owner' | 'Rented';
+  status: 'pending' | 'approved' | 'rejected';
+  createdAt: number;
+}
+
 export interface FlatDirectoryItem {
   flatNumber: string;
   tower: string;
@@ -163,9 +183,13 @@ export interface FlatDirectoryItem {
   ownerName: string;
   phone: string;
   email: string;
-  occupancy: 'Owner' | 'Tenant' | 'Vacant';
+  occupancy: 'Owner' | 'Rented' | 'Tenant' | 'Vacant';
   membersCount: number;
+  vehiclesCount?: number;
   vehicles: string[];
+  medicalEmergencyNote?: string; // e.g. "Senior citizen — cardiac care"
+  emergencyContact?: string; // e.g. "Dr. Rao / Son +91..."
+  previousResidents?: PastResidentRecord[];
 }
 
 export interface SocietySettings {
@@ -200,6 +224,7 @@ export interface AppState {
   sosAlerts: SOSAlert[];
   flats: FlatDirectoryItem[];
   guards: GuardProfile[];
+  accessRequests: AccessRequest[];
   settings: SocietySettings;
   users: UserProfile[];
 }

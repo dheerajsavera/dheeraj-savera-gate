@@ -12,26 +12,45 @@ import {
   ShieldCheck,
   UserCheck
 } from 'lucide-react';
-import { APP_CONFIG } from '../config/app';
+import { APP_CONFIG, buildFlatNumber, getAllTowerFloors, getUnitsForFloor } from '../config/app';
 import { useAppStore } from '../store/useAppStore';
 import {
   createEmailPasswordAccount,
   isFirebaseConfigured,
   loginWithEmailPassword,
   loginWithGoogle,
+  resendVerificationEmail,
   resetUserPassword
 } from '../lib/firebase';
 import { unlockAudio } from '../lib/utils';
 import { InstallModal } from './InstallPrompt';
 
 export const AuthScreen: React.FC = () => {
-  const { loginAsRole, logout, authLoading, unauthorizedEmail, state, showToast } = useAppStore();
+  const {
+    loginAsRole,
+    logout,
+    authLoading,
+    emailUnverified,
+    unauthorizedEmail,
+    checkVerificationNow,
+    submitAccessRequest,
+    state,
+    showToast
+  } = useAppStore();
   const [showInstall, setShowInstall] = useState(false);
   const [authTab, setAuthTab] = useState<'signin' | 'signup'>('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+
+  // Access request form (for verified users not yet added by Admin)
+  const [reqTower, setReqTower] = useState<string>('A');
+  const [reqFloor, setReqFloor] = useState<number>(1);
+  const [reqUnit, setReqUnit] = useState<number>(1);
+  const [reqName, setReqName] = useState('');
+  const [reqPhone, setReqPhone] = useState('');
+  const [reqOcc, setReqOcc] = useState<'Owner' | 'Rented'>('Owner');
 
   const handleGoogleLogin = async () => {
     unlockAudio();
@@ -91,26 +110,177 @@ export const AuthScreen: React.FC = () => {
     );
   }
 
-  // Signed in with an email NOT added by Society Admin -> strictly blocked!
-  if (unauthorizedEmail) {
+  // Unverified email/password signup -> strictly blocked until user clicks verification link in inbox!
+  if (emailUnverified) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-slate-50 to-rose-50/40 p-4">
-        <div className="w-full max-w-md rounded-3xl border border-rose-200 bg-white p-7 text-center shadow-card">
-          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-rose-100 text-rose-700">
+      <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-slate-50 to-amber-50/40 p-4">
+        <div className="w-full max-w-md rounded-3xl border border-amber-200 bg-white p-7 text-center shadow-card">
+          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
+            <Mail className="h-7 w-7" />
+          </div>
+          <h2 className="text-xl font-extrabold text-slate-900">Verify Your Email First</h2>
+          <p className="mt-2 text-sm text-slate-600">
+            We sent a free verification link to <strong className="text-slate-900">{emailUnverified}</strong>.
+          </p>
+          <p className="mt-3 rounded-2xl bg-slate-50 p-3 text-xs leading-relaxed text-slate-600">
+            Click the link in your inbox (check Spam too) to prove you own this email. This prevents anyone else from
+            claiming your flat.
+          </p>
+          <div className="mt-5 space-y-2.5">
+            <button
+              onClick={checkVerificationNow}
+              className="w-full rounded-2xl bg-brand-700 px-4 py-3 text-sm font-bold text-white hover:bg-brand-800"
+            >
+              I Verified My Email — Continue
+            </button>
+            <button
+              onClick={async () => {
+                try {
+                  await resendVerificationEmail();
+                  showToast('Verification link re-sent!', 'success');
+                } catch {
+                  showToast('Wait a minute before resending', 'info');
+                }
+              }}
+              className="w-full rounded-2xl border border-slate-200 px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+            >
+              Resend Verification Email
+            </button>
+            <button
+              onClick={logout}
+              className="w-full rounded-2xl px-4 py-2 text-xs font-semibold text-rose-600 hover:underline"
+            >
+              Sign Out
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Signed in with verified email NOT added by Society Admin yet -> allow submitting Request for Admin approval!
+  if (unauthorizedEmail) {
+    const existingReq = state.accessRequests.find(
+      (r) => r.email.toLowerCase() === unauthorizedEmail.toLowerCase() && r.status === 'pending'
+    );
+    const chosenFlat = buildFlatNumber(reqTower, reqFloor, reqUnit);
+
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-slate-50 to-teal-50/40 p-4">
+        <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-7 shadow-card">
+          <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
             <ShieldAlert className="h-7 w-7" />
           </div>
-          <h2 className="text-xl font-extrabold text-slate-900">Access Pending Approval</h2>
-          <p className="mt-2 text-sm text-slate-600">
-            Your email <strong className="text-slate-900">{unauthorizedEmail}</strong> is not registered in{' '}
-            <strong>{state.settings.societyName}</strong> yet.
+          <h2 className="text-center text-xl font-extrabold text-slate-900">
+            {existingReq ? 'Waiting for Admin Approval' : 'Request Flat Access'}
+          </h2>
+          <p className="mt-1.5 text-center text-xs text-slate-600">
+            Verified email: <strong className="text-slate-900">{unauthorizedEmail}</strong>
           </p>
-          <p className="mt-3 rounded-2xl bg-slate-50 p-3.5 text-xs leading-relaxed text-slate-600">
-            For security, <strong>only the Society Admin</strong> can add resident flats, phone numbers, and guard
-            accounts. Please share this email with the Secretary to activate your flat (e.g. A-101).
-          </p>
+
+          {existingReq ? (
+            <div className="mt-4 rounded-2xl bg-emerald-50 p-4 text-center text-xs leading-relaxed text-emerald-900">
+              Your request for <strong>Flat {existingReq.flatNumber}</strong> ({existingReq.name} •{' '}
+              {existingReq.occupancy}) has been sent to <strong>{state.settings.societyName} Admin</strong>. Once
+              approved, this screen will automatically unlock your flat!
+            </div>
+          ) : (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!reqName.trim() || !reqPhone.trim()) return;
+                submitAccessRequest({
+                  flatNumber: chosenFlat,
+                  tower: reqTower,
+                  name: reqName.trim(),
+                  email: unauthorizedEmail,
+                  phone: reqPhone.trim(),
+                  occupancy: reqOcc
+                });
+              }}
+              className="mt-4 space-y-3"
+            >
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">Tower</label>
+                  <select
+                    value={reqTower}
+                    onChange={(e) => setReqTower(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-2 py-2 text-xs font-bold"
+                  >
+                    {APP_CONFIG.towers.map((t) => (
+                      <option key={t} value={t}>
+                        Tower {t}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">Floor</label>
+                  <select
+                    value={reqFloor}
+                    onChange={(e) => setReqFloor(Number(e.target.value))}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-2 py-2 text-xs font-bold"
+                  >
+                    {getAllTowerFloors().map((f) => (
+                      <option key={f} value={f}>
+                        F{f}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">Flat</label>
+                  <select
+                    value={reqUnit}
+                    onChange={(e) => setReqUnit(Number(e.target.value))}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-2 py-2 text-xs font-bold"
+                  >
+                    {getUnitsForFloor(reqTower, state.settings.towerFlatsPerFloor).map((u) => (
+                      <option key={u} value={u}>
+                        {reqFloor}
+                        {String(u).padStart(2, '0')}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <input
+                required
+                value={reqName}
+                onChange={(e) => setReqName(e.target.value)}
+                placeholder="Your Full Name *"
+                className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-brand-600"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  required
+                  value={reqPhone}
+                  onChange={(e) => setReqPhone(e.target.value)}
+                  placeholder="Phone Number *"
+                  className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-brand-600"
+                />
+                <select
+                  value={reqOcc}
+                  onChange={(e) => setReqOcc(e.target.value as 'Owner' | 'Rented')}
+                  className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold"
+                >
+                  <option value="Owner">Owner</option>
+                  <option value="Rented">Rented (Tenant)</option>
+                </select>
+              </div>
+              <button
+                type="submit"
+                className="w-full rounded-2xl bg-brand-700 px-4 py-3 text-sm font-bold text-white hover:bg-brand-800"
+              >
+                Send Request for Flat {chosenFlat}
+              </button>
+            </form>
+          )}
+
           <button
             onClick={logout}
-            className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-slate-900 px-4 py-3 text-sm font-bold text-white hover:bg-slate-800"
+            className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-slate-200 px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
           >
             <LogOut className="h-4 w-4" />
             Sign Out &amp; Try Another Email

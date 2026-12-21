@@ -121,6 +121,7 @@ export const INITIAL_STATE: AppState = {
       createdAt: now - 30 * day
     }
   ],
+  accessRequests: [],
   flats: generateInitialFlats(),
   visitors: [
     {

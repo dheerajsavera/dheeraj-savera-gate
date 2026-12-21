@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useRef, useState, useCallback } from 'react';
 import { INITIAL_STATE } from '../data/seed';
 import type {
+  AccessRequest,
   AmenityBooking,
   AppState,
   Complaint,
@@ -10,6 +11,7 @@ import type {
   GuardProfile,
   MaintenanceBill,
   Notice,
+  PastResidentRecord,
   Poll,
   SOSAlert,
   SocietySettings,
@@ -24,12 +26,13 @@ import {
   isFirebaseConfigured,
   logoutFirebase,
   onAuthStateChanged,
+  reloadCurrentUser,
   showLocalBrowserNotification
 } from '../lib/firebase';
 import { APP_CONFIG } from '../config/app';
-import { collection, deleteDoc, doc, onSnapshot, setDoc, updateDoc } from 'firebase/firestore';
+import { collection, deleteDoc, doc, onSnapshot, query, setDoc, updateDoc, where } from 'firebase/firestore';
 
-const STORAGE_KEY = 'dheeraj_savera_state_v3';
+const STORAGE_KEY = 'dheeraj_savera_state_v4';
 const CHANNEL_NAME = 'dheeraj_savera_realtime_sync';
 const SOCIETY_PATH = `societies/${APP_CONFIG.societyId}`;
 
@@ -79,7 +82,9 @@ async function triggerPushReminderWebhook(visitor: VisitorEntry): Promise<void> 
 interface StoreContextValue {
   state: AppState;
   authLoading: boolean;
+  emailUnverified: string | null;
   unauthorizedEmail: string | null;
+  checkVerificationNow: () => Promise<void>;
   loginAsRole: (role: UserRole) => void;
   loginAsUser: (userId: string) => void;
   registerResident: (data: { name: string; email: string; phone: string; tower: string; flatNumber: string }) => void;
@@ -112,9 +117,13 @@ interface StoreContextValue {
   // SOS
   triggerSOS: (type: SOSAlert['type'], message: string) => void;
   updateSOSStatus: (id: string, status: SOSAlert['status']) => void;
-  // Flats, Guards & User Profile (Admin-only mutations)
+  // Flats, Guards, Access Requests & Move-out (Admin-only mutations)
   addFlat: (flat: FlatDirectoryItem) => void;
   updateFlat: (flatNumber: string, partial: Partial<FlatDirectoryItem>) => void;
+  vacateFlat: (flatNumber: string) => void;
+  submitAccessRequest: (data: Omit<AccessRequest, 'id' | 'status' | 'createdAt'>) => void;
+  approveAccessRequest: (requestId: string) => void;
+  rejectAccessRequest: (requestId: string) => void;
   addGuard: (data: Omit<GuardProfile, 'id' | 'createdAt' | 'active'>) => void;
   deleteGuard: (id: string) => void;
   seedCloudDirectory: () => Promise<void>;
@@ -138,6 +147,7 @@ function loadState(): AppState {
       ...INITIAL_STATE,
       ...parsed,
       guards: parsed.guards || INITIAL_STATE.guards,
+      accessRequests: parsed.accessRequests || [],
       settings: { ...INITIAL_STATE.settings, ...(parsed.settings || {}) }
     };
   } catch {
@@ -148,6 +158,7 @@ function loadState(): AppState {
 export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [state, setState] = useState<AppState>(loadState);
   const [authLoading, setAuthLoading] = useState<boolean>(isFirebaseConfigured);
+  const [emailUnverified, setEmailUnverified] = useState<string | null>(null);
   const [unauthorizedEmail, setUnauthorizedEmail] = useState<string | null>(null);
   const [firebaseEmail, setFirebaseEmail] = useState<string | null>(null);
   const [firebaseUid, setFirebaseUid] = useState<string | null>(null);
@@ -231,33 +242,50 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
   }, [showToast]);
 
-  // Live Firebase Firestore real-time listeners (activates automatically when .env keys are set)
+  // Live Firebase Firestore real-time listeners (strictly scoped by role so rules never leak other flats!)
   useEffect(() => {
-    if (!isFirebaseConfigured) return;
+    if (!isFirebaseConfigured || !firebaseEmail) return;
     const { db } = getFirebaseServices();
     if (!db) return;
+
+    const isAdmin = APP_CONFIG.superAdminEmails.map((e) => e.toLowerCase()).includes(firebaseEmail.toLowerCase());
 
     const bindCollection = <T extends { id?: string; flatNumber?: string }>(
       colName: string,
       key: keyof Pick<
         AppState,
-        'visitors' | 'dailyHelp' | 'notices' | 'polls' | 'complaints' | 'bookings' | 'bills' | 'sosAlerts' | 'flats' | 'guards'
+        'visitors' | 'dailyHelp' | 'notices' | 'polls' | 'complaints' | 'bookings' | 'bills' | 'sosAlerts'
       >,
       sortByCreated = false
     ) => {
-      return onSnapshot(collection(db, SOCIETY_PATH, colName), (snap) => {
-        if (snap.empty) return;
-        const rows = snap.docs.map((d) => d.data() as T);
-        if (sortByCreated) {
-          rows.sort(
-            (a, b) =>
-              ((b as unknown as { createdAt?: number }).createdAt || 0) -
-              ((a as unknown as { createdAt?: number }).createdAt || 0)
-          );
-        }
-        setState((prev) => ({ ...prev, [key]: rows }));
-      });
+      return onSnapshot(
+        collection(db, SOCIETY_PATH, colName),
+        (snap) => {
+          if (snap.empty) return;
+          const rows = snap.docs.map((d) => d.data() as T);
+          if (sortByCreated) {
+            rows.sort(
+              (a, b) =>
+                ((b as unknown as { createdAt?: number }).createdAt || 0) -
+                ((a as unknown as { createdAt?: number }).createdAt || 0)
+            );
+          }
+          setState((prev) => ({ ...prev, [key]: rows }));
+        },
+        () => {}
+      );
     };
+
+    // Privacy-critical collections: Admin reads all; non-admin queries strictly their own email!
+    const flatsSource = isAdmin
+      ? collection(db, SOCIETY_PATH, 'flats')
+      : query(collection(db, SOCIETY_PATH, 'flats'), where('email', '==', firebaseEmail.toLowerCase()));
+    const guardsSource = isAdmin
+      ? collection(db, SOCIETY_PATH, 'guards')
+      : query(collection(db, SOCIETY_PATH, 'guards'), where('email', '==', firebaseEmail.toLowerCase()));
+    const reqSource = isAdmin
+      ? collection(db, SOCIETY_PATH, 'accessRequests')
+      : query(collection(db, SOCIETY_PATH, 'accessRequests'), where('email', '==', firebaseEmail.toLowerCase()));
 
     const unsubs = [
       bindCollection<VisitorEntry>('visitors', 'visitors', true),
@@ -268,26 +296,52 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       bindCollection<AmenityBooking>('bookings', 'bookings', true),
       bindCollection<MaintenanceBill>('bills', 'bills'),
       bindCollection<SOSAlert>('sosAlerts', 'sosAlerts', true),
-      bindCollection<FlatDirectoryItem>('flats', 'flats'),
-      bindCollection<GuardProfile>('guards', 'guards')
+      onSnapshot(
+        flatsSource,
+        (snap) => {
+          if (isAdmin && snap.empty) return;
+          const rows = snap.docs.map((d) => d.data() as FlatDirectoryItem);
+          setState((prev) => ({ ...prev, flats: isAdmin ? rows : rows }));
+        },
+        () => {}
+      ),
+      onSnapshot(
+        guardsSource,
+        (snap) => {
+          if (isAdmin && snap.empty) return;
+          setState((prev) => ({ ...prev, guards: snap.docs.map((d) => d.data() as GuardProfile) }));
+        },
+        () => {}
+      ),
+      onSnapshot(
+        reqSource,
+        (snap) => {
+          const rows = snap.docs.map((d) => d.data() as AccessRequest);
+          rows.sort((a, b) => b.createdAt - a.createdAt);
+          setState((prev) => ({ ...prev, accessRequests: rows }));
+        },
+        () => {}
+      ),
+      onSnapshot(
+        doc(db, SOCIETY_PATH, 'meta', 'settings'),
+        (snap) => {
+          if (snap.exists()) {
+            setState((prev) => ({
+              ...prev,
+              settings: { ...prev.settings, ...(snap.data() as Partial<SocietySettings>) }
+            }));
+          }
+        },
+        () => {}
+      )
     ];
-
-    const settingsUnsub = onSnapshot(doc(db, SOCIETY_PATH, 'meta', 'settings'), (snap) => {
-      if (snap.exists()) {
-        setState((prev) => ({
-          ...prev,
-          settings: { ...prev.settings, ...(snap.data() as Partial<SocietySettings>) }
-        }));
-      }
-    });
 
     return () => {
       unsubs.forEach((u) => u());
-      settingsUnsub();
     };
-  }, []);
+  }, [firebaseEmail]);
 
-  // Listen to real Firebase Auth state (only active when Firebase is configured)
+  // Listen to real Firebase Auth state + enforce emailVerified === true (stops fake-password squatting!)
   useEffect(() => {
     if (!isFirebaseConfigured) return;
     const { auth } = getFirebaseServices();
@@ -300,11 +354,23 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (!fbUser || !fbUser.email) {
         setFirebaseEmail(null);
         setFirebaseUid(null);
+        setEmailUnverified(null);
         setUnauthorizedEmail(null);
         setState((prev) => ({ ...prev, currentUser: null }));
         setAuthLoading(false);
         return;
       }
+
+      if (!fbUser.emailVerified) {
+        setEmailUnverified(fbUser.email.toLowerCase());
+        setFirebaseEmail(null);
+        setUnauthorizedEmail(null);
+        setState((prev) => ({ ...prev, currentUser: null }));
+        setAuthLoading(false);
+        return;
+      }
+
+      setEmailUnverified(null);
       setFirebaseEmail(fbUser.email.toLowerCase());
       setFirebaseUid(fbUser.uid);
       setAuthLoading(false);
@@ -312,6 +378,22 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
     return () => unsub();
   }, []);
+
+  const checkVerificationNow = useCallback(async () => {
+    const verified = await reloadCurrentUser();
+    if (verified) {
+      const { auth } = getFirebaseServices();
+      const u = auth?.currentUser;
+      if (u?.email) {
+        setEmailUnverified(null);
+        setFirebaseEmail(u.email.toLowerCase());
+        setFirebaseUid(u.uid);
+        showToast('Email verified! Checking society access…', 'success');
+      }
+    } else {
+      showToast('Not verified yet — click the link in your inbox first.', 'info');
+    }
+  }, [showToast]);
 
   // Strict Role Resolution: Admin (superAdminEmails) > Guard (Admin-added) > Resident (Admin-added flat email) > Blocked
   useEffect(() => {
@@ -460,6 +542,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
 
   const logout = useCallback(() => {
+    setEmailUnverified(null);
     setUnauthorizedEmail(null);
     if (isFirebaseConfigured) {
       logoutFirebase().catch(() => {});
@@ -856,13 +939,17 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const triggerSOS = useCallback(
     (type: SOSAlert['type'], message: string) => {
       const user = state.currentUser;
+      const flat = state.flats.find((f) => f.flatNumber === user?.flatNumber);
+      const medSuffix = flat?.medicalEmergencyNote
+        ? ` | MEDICAL: ${flat.medicalEmergencyNote}${flat.emergencyContact ? ` (${flat.emergencyContact})` : ''}`
+        : '';
       const alert: SOSAlert = {
         id: generateId('sos'),
         flatNumber: user?.flatNumber || 'Main',
         residentName: user?.name || 'Resident',
         phone: user?.phone || '',
         type,
-        message,
+        message: `${message}${medSuffix}`,
         status: 'active',
         createdAt: Date.now()
       };
@@ -925,6 +1012,132 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }));
       if (updated) syncDocToFirestore('flats', flatNumber, updated);
       showToast(`Updated Flat ${flatNumber}`, 'success');
+    },
+    [commit, showToast]
+  );
+
+  // Move-out / Vacate flat: archives previous resident & immediately revokes their app access!
+  const vacateFlat = useCallback(
+    (flatNumber: string) => {
+      let updated: FlatDirectoryItem | undefined;
+      commit((prev) => ({
+        ...prev,
+        flats: prev.flats.map((f) => {
+          if (f.flatNumber !== flatNumber) return f;
+          const record: PastResidentRecord = {
+            name: f.ownerName,
+            email: f.email,
+            phone: f.phone,
+            occupancy: f.occupancy === 'Rented' || f.occupancy === 'Tenant' ? 'Rented' : 'Owner',
+            movedOutAt: Date.now()
+          };
+          updated = {
+            ...f,
+            ownerName: 'Vacant',
+            email: '',
+            phone: '',
+            occupancy: 'Vacant',
+            membersCount: 0,
+            vehiclesCount: 0,
+            vehicles: [],
+            medicalEmergencyNote: '',
+            emergencyContact: '',
+            previousResidents: [record, ...(f.previousResidents || [])]
+          };
+          return updated;
+        })
+      }));
+      if (updated) syncDocToFirestore('flats', flatNumber, updated);
+      showToast(`Flat ${flatNumber} vacated & previous resident access revoked`, 'info');
+    },
+    [commit, showToast]
+  );
+
+  // Resident self-requests access to their flat (only after verified email!) -> Admin approves!
+  const submitAccessRequest = useCallback(
+    (data: Omit<AccessRequest, 'id' | 'status' | 'createdAt'>) => {
+      const req: AccessRequest = {
+        ...data,
+        id: generateId('req'),
+        email: data.email.trim().toLowerCase(),
+        status: 'pending',
+        createdAt: Date.now()
+      };
+      commit((prev) => ({
+        ...prev,
+        accessRequests: [req, ...prev.accessRequests.filter((r) => r.email !== req.email)]
+      }));
+      syncDocToFirestore('accessRequests', req.id, req);
+      showToast('Access request sent to Dheeraj Savera Admin!', 'success');
+    },
+    [commit, showToast]
+  );
+
+  const approveAccessRequest = useCallback(
+    (requestId: string) => {
+      const req = state.accessRequests.find((r) => r.id === requestId);
+      if (!req) return;
+      const tower = req.flatNumber.split('-')[0] || 'A';
+      const floor = parseInt(req.flatNumber.split('-')[1]?.[0] || '1', 10) || 1;
+      let updatedFlat: FlatDirectoryItem | undefined;
+
+      commit((prev) => {
+        const existing = prev.flats.find((f) => f.flatNumber === req.flatNumber);
+        const history: PastResidentRecord[] = existing?.previousResidents || [];
+        const archivePrev =
+          existing && existing.email && existing.email.toLowerCase() !== req.email.toLowerCase() && existing.occupancy !== 'Vacant'
+            ? [
+                {
+                  name: existing.ownerName,
+                  email: existing.email,
+                  phone: existing.phone,
+                  occupancy: (existing.occupancy === 'Rented' || existing.occupancy === 'Tenant'
+                    ? 'Rented'
+                    : 'Owner') as 'Owner' | 'Rented',
+                  movedOutAt: Date.now()
+                },
+                ...history
+              ]
+            : history;
+
+        updatedFlat = {
+          flatNumber: req.flatNumber,
+          tower,
+          floor,
+          ownerName: req.name,
+          email: req.email.toLowerCase(),
+          phone: req.phone,
+          occupancy: req.occupancy,
+          membersCount: existing?.membersCount || 2,
+          vehiclesCount: existing?.vehiclesCount || 0,
+          vehicles: existing?.vehicles || [],
+          medicalEmergencyNote: existing?.medicalEmergencyNote || '',
+          emergencyContact: existing?.emergencyContact || '',
+          previousResidents: archivePrev
+        };
+
+        return {
+          ...prev,
+          flats: [updatedFlat!, ...prev.flats.filter((f) => f.flatNumber !== req.flatNumber)],
+          accessRequests: prev.accessRequests.map((r) => (r.id === requestId ? { ...r, status: 'approved' } : r))
+        };
+      });
+
+      if (updatedFlat) syncDocToFirestore('flats', req.flatNumber, updatedFlat);
+      syncDocToFirestore('accessRequests', requestId, { status: 'approved' });
+      showToast(`Approved ${req.name} for Flat ${req.flatNumber}!`, 'success');
+    },
+    [state.accessRequests, commit, showToast]
+  );
+
+  const rejectAccessRequest = useCallback(
+    (requestId: string) => {
+      commit((prev) => ({
+        ...prev,
+        accessRequests: prev.accessRequests.map((r) => (r.id === requestId ? { ...r, status: 'rejected' } : r))
+      }));
+      syncDocToFirestore('accessRequests', requestId, { status: 'rejected' });
+      showToast('Access request rejected', 'info');
     },
     [commit, showToast]
   );
@@ -1054,7 +1267,9 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       value={{
         state,
         authLoading,
+        emailUnverified,
         unauthorizedEmail,
+        checkVerificationNow,
         loginAsRole,
         loginAsUser,
         registerResident,
@@ -1080,6 +1295,10 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         updateSOSStatus,
         addFlat,
         updateFlat,
+        vacateFlat,
+        submitAccessRequest,
+        approveAccessRequest,
+        rejectAccessRequest,
         addGuard,
         deleteGuard,
         seedCloudDirectory,

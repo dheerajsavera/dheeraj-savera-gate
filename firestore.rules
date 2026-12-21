@@ -1,13 +1,15 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // STRICT ROLE-BASED SECURITY RULES FOR DHEERAJ SAVERA
-    // - Only Admin (dheerajsavera.chs@gmail.com) can add/edit residents, phones, guards, notices, bills & settings.
-    // - Guards can ONLY read flat names, manage visitor check-in/out, toggle daily help & acknowledge SOS.
-    // - Residents can ONLY view/approve their own flat's visitors, pay their own bills & manage their own tickets.
+    // STRICT ROLE-BASED & EMAIL-VERIFIED RULES FOR DHEERAJ SAVERA
+    // - Only verified emails (Google Sign-In or verified Firebase link) gain access.
+    // - Super Admin (dheerajsavera.chs@gmail.com) manages all flats, phones, guards, medical notes, notices, bills & requests.
+    // - Residents can ONLY read their own flat document (matching their verified email) — never another flat's phone or medical info!
 
-    function isSignedIn() {
-      return request.auth != null && request.auth.token.email != null;
+    function isVerifiedUser() {
+      return request.auth != null
+        && request.auth.token.email != null
+        && request.auth.token.email_verified == true;
     }
 
     function email() {
@@ -15,76 +17,83 @@ service cloud.firestore {
     }
 
     function isSuperAdmin() {
-      return isSignedIn() && email() == 'dheerajsavera.chs@gmail.com';
+      return isVerifiedUser() && email() == 'dheerajsavera.chs@gmail.com';
     }
 
     match /societies/{societyId} {
-      allow read: if isSignedIn();
+      allow read: if isVerifiedUser();
       allow write: if isSuperAdmin();
 
-      // Flats & resident phone numbers: ONLY Admin can add/edit/delete
+      // Flats (phones, family count, vehicles, medical notes): Admin reads/writes all; resident reads ONLY their own flat!
       match /flats/{flatId} {
-        allow read: if isSignedIn();
+        allow read: if isSuperAdmin() || (isVerifiedUser() && resource.data.email == email());
         allow write: if isSuperAdmin();
       }
 
-      // Guard accounts: ONLY Admin can add/revoke guards
+      // Guard accounts: ONLY Admin writes; verified users can check their own guard row
       match /guards/{guardId} {
-        allow read: if isSignedIn();
+        allow read: if isSuperAdmin() || (isVerifiedUser() && resource.data.email == email());
         allow write: if isSuperAdmin();
       }
 
-      // Settings: ONLY Admin can edit
+      // Flat Access Requests: verified users can submit ONLY for their own email; Admin approves/rejects
+      match /accessRequests/{reqId} {
+        allow read: if isSuperAdmin() || (isVerifiedUser() && resource.data.email == email());
+        allow create: if isVerifiedUser() && request.resource.data.email == email();
+        allow update, delete: if isSuperAdmin();
+      }
+
+      // Settings: ONLY Admin writes
       match /meta/{docId} {
-        allow read: if isSignedIn();
+        allow read: if isVerifiedUser();
         allow write: if isSuperAdmin();
       }
 
-      // Visitors: signed-in residents/guards can create & update status
+      // Visitors: verified residents/guards manage entries; only Admin deletes
       match /visitors/{visitorId} {
-        allow read, create, update: if isSignedIn();
+        allow read, create, update: if isVerifiedUser();
         allow delete: if isSuperAdmin();
       }
 
       // Daily help attendance
       match /dailyHelp/{helpId} {
-        allow read, update: if isSignedIn();
+        allow read, update: if isVerifiedUser();
         allow create, delete: if isSuperAdmin();
       }
 
-      // Notices: ONLY Admin creates/deletes
+      // Notices: ONLY Admin writes
       match /notices/{noticeId} {
-        allow read: if isSignedIn();
+        allow read: if isVerifiedUser();
         allow write: if isSuperAdmin();
       }
 
       // Polls: Admin creates, residents vote
       match /polls/{pollId} {
-        allow read, update: if isSignedIn();
+        allow read, update: if isVerifiedUser();
         allow create, delete: if isSuperAdmin();
       }
 
-      // Complaints / Helpdesk
+      // Complaints
       match /complaints/{cmpId} {
-        allow read, create, update: if isSignedIn();
+        allow read, create, update: if isVerifiedUser();
         allow delete: if isSuperAdmin();
       }
 
       // Bookings
       match /bookings/{bkId} {
-        allow read, create, update: if isSignedIn();
+        allow read, create, update: if isVerifiedUser();
         allow delete: if isSuperAdmin();
       }
 
-      // Bills: Admin creates/verifies; residents can update payment proof
+      // Bills
       match /bills/{billId} {
-        allow read, update: if isSignedIn();
+        allow read, update: if isVerifiedUser();
         allow create, delete: if isSuperAdmin();
       }
 
-      // Emergency SOS alerts
+      // SOS Emergency alerts
       match /sosAlerts/{sosId} {
-        allow read, create, update: if isSignedIn();
+        allow read, create, update: if isVerifiedUser();
         allow delete: if isSuperAdmin();
       }
     }

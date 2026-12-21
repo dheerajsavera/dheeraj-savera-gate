@@ -934,6 +934,42 @@ export const ResidentApp: React.FC = () => {
               </div>
             </div>
 
+            {/* My Flat Summary (synced from Admin records) */}
+            {(() => {
+              const myFlatInfo = state.flats.find((f) => f.flatNumber === myFlat);
+              if (!myFlatInfo) return null;
+              return (
+                <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-soft">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-bold text-slate-900">My Flat Record ({myFlat})</h3>
+                    <span className="rounded-full bg-brand-50 px-2.5 py-0.5 text-[11px] font-bold text-brand-700">
+                      {myFlatInfo.occupancy === 'Tenant' ? 'Rented' : myFlatInfo.occupancy}
+                    </span>
+                  </div>
+                  <div className="mt-2.5 grid grid-cols-2 gap-2 text-xs">
+                    <div className="rounded-xl bg-slate-50 px-3 py-2">
+                      <p className="text-[10px] font-semibold uppercase text-slate-400">Family Members</p>
+                      <p className="font-bold text-slate-900">{myFlatInfo.membersCount}</p>
+                    </div>
+                    <div className="rounded-xl bg-slate-50 px-3 py-2">
+                      <p className="text-[10px] font-semibold uppercase text-slate-400">Vehicles</p>
+                      <p className="font-bold text-slate-900">
+                        {myFlatInfo.vehiclesCount ?? myFlatInfo.vehicles.length}
+                      </p>
+                    </div>
+                  </div>
+                  {myFlatInfo.medicalEmergencyNote && (
+                    <div className="mt-2.5 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-800">
+                      <strong>Medical / Emergency Note:</strong> {myFlatInfo.medicalEmergencyNote}
+                      {myFlatInfo.emergencyContact && (
+                        <p className="mt-0.5 text-[11px]">Emergency Contact: {myFlatInfo.emergencyContact}</p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             {/* Push & Install Actions */}
             <div className="grid grid-cols-2 gap-3">
               <button

@@ -8,6 +8,7 @@ import {
   signInWithPopup,
   signOut,
   sendPasswordResetEmail,
+  sendEmailVerification,
   type Auth,
   type User as FirebaseUser
 } from 'firebase/auth';
@@ -64,7 +65,21 @@ export async function createEmailPasswordAccount(email: string, password: string
   const { auth: fbAuth } = getFirebaseServices();
   if (!fbAuth) throw new Error('Firebase Auth is not configured.');
   const cred = await createUserWithEmailAndPassword(fbAuth, email.trim(), password);
+  await sendEmailVerification(cred.user).catch(() => {});
   return cred.user;
+}
+
+export async function resendVerificationEmail(): Promise<void> {
+  const { auth: fbAuth } = getFirebaseServices();
+  if (!fbAuth?.currentUser) throw new Error('Not signed in.');
+  await sendEmailVerification(fbAuth.currentUser);
+}
+
+export async function reloadCurrentUser(): Promise<boolean> {
+  const { auth: fbAuth } = getFirebaseServices();
+  if (!fbAuth?.currentUser) return false;
+  await fbAuth.currentUser.reload();
+  return fbAuth.currentUser.emailVerified;
 }
 
 export async function resetUserPassword(email: string): Promise<void> {

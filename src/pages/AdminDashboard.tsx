@@ -36,6 +36,9 @@ export const AdminDashboard: React.FC = () => {
     verifyBillPayment,
     addFlat,
     updateFlat,
+    vacateFlat,
+    approveAccessRequest,
+    rejectAccessRequest,
     addGuard,
     deleteGuard,
     seedCloudDirectory,
@@ -68,9 +71,10 @@ export const AdminDashboard: React.FC = () => {
   const [fOwner, setFOwner] = useState('');
   const [fPhone, setFPhone] = useState('');
   const [fEmail, setFEmail] = useState('');
-  const [fOcc, setFOcc] = useState<'Owner' | 'Tenant' | 'Vacant'>('Owner');
+  const [fOcc, setFOcc] = useState<'Owner' | 'Rented' | 'Vacant'>('Owner');
   const [flatSearch, setFlatSearch] = useState('');
   const [editingFlat, setEditingFlat] = useState<FlatDirectoryItem | null>(null);
+  const [editVehiclesText, setEditVehiclesText] = useState('');
 
   // Guard account form
   const [gName, setGName] = useState('');
@@ -124,9 +128,11 @@ export const AdminDashboard: React.FC = () => {
     );
   };
 
+  const pendingRequests = state.accessRequests.filter((r) => r.status === 'pending');
+
   const navItems: { id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }[] = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-    { id: 'residents', label: 'Flats & Residents', icon: Building2 },
+    { id: 'residents', label: 'Flats & Residents', icon: Building2, badge: pendingRequests.length },
     { id: 'guards', label: 'Security Guards', icon: Shield, badge: state.guards.length },
     { id: 'notices', label: 'Notices & Polls', icon: Megaphone },
     { id: 'complaints', label: 'Helpdesk', icon: MessageSquare, badge: kpis.openTickets },
@@ -320,16 +326,59 @@ export const AdminDashboard: React.FC = () => {
           </div>
         )}
 
-        {/* FLATS & RESIDENTS (Admin-only add/edit resident details, phone & login email) */}
+        {/* FLATS & RESIDENTS (Admin-only add/edit resident details, family, vehicles, medical notes & move-out) */}
         {tab === 'residents' && (
           <div className="space-y-5">
             <div>
               <h1 className="text-2xl font-extrabold text-slate-900">Flats &amp; Residents</h1>
               <p className="text-sm text-slate-500">
-                Only Admin can add/edit residents. Once you save an owner&apos;s Gmail here, signing in automatically
-                shows them <strong>their own flat only</strong>.
+                Manage Owner / Rented status, family count, vehicles, medical notes, access approvals &amp; move-outs.
               </p>
             </div>
+
+            {/* PENDING ACCESS REQUESTS QUEUE */}
+            {pendingRequests.length > 0 && (
+              <div className="rounded-2xl border-2 border-amber-300 bg-amber-50 p-4 shadow-soft">
+                <h2 className="mb-3 text-sm font-extrabold text-amber-900">
+                  Pending Access Requests ({pendingRequests.length})
+                </h2>
+                <div className="space-y-2.5">
+                  {pendingRequests.map((req) => (
+                    <div
+                      key={req.id}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-white p-3.5 shadow-sm"
+                    >
+                      <div className="text-xs">
+                        <p className="font-extrabold text-slate-900">
+                          Flat {req.flatNumber} • {req.name}{' '}
+                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                            {req.occupancy}
+                          </span>
+                        </p>
+                        <p className="text-slate-600">
+                          {req.email} • {req.phone}
+                        </p>
+                      </div>
+                      <div className="flex gap-2">
+                        <button
+                          onClick={() => rejectAccessRequest(req.id)}
+                          className="rounded-xl bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100"
+                        >
+                          Reject
+                        </button>
+                        <button
+                          onClick={() => approveAccessRequest(req.id)}
+                          className="rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+                        >
+                          Approve
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -344,6 +393,7 @@ export const AdminDashboard: React.FC = () => {
                   email: fEmail.trim().toLowerCase(),
                   occupancy: fOcc,
                   membersCount: fOcc === 'Vacant' ? 0 : 2,
+                  vehiclesCount: 0,
                   vehicles: []
                 });
                 setFNum('');
@@ -383,11 +433,11 @@ export const AdminDashboard: React.FC = () => {
               />
               <select
                 value={fOcc}
-                onChange={(e) => setFOcc(e.target.value as 'Owner' | 'Tenant' | 'Vacant')}
+                onChange={(e) => setFOcc(e.target.value as 'Owner' | 'Rented' | 'Vacant')}
                 className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
               >
                 <option value="Owner">Owner</option>
-                <option value="Tenant">Tenant</option>
+                <option value="Rented">Rented</option>
                 <option value="Vacant">Vacant</option>
               </select>
               <button className="inline-flex items-center justify-center gap-1 rounded-xl bg-sky-700 px-4 py-2 text-xs font-bold text-white">
@@ -399,7 +449,7 @@ export const AdminDashboard: React.FC = () => {
             <input
               value={flatSearch}
               onChange={(e) => setFlatSearch(e.target.value)}
-              placeholder="Search flat (e.g. A-101), name, email or phone..."
+              placeholder="Search flat (e.g. A-101), name, email, vehicle or medical note..."
               className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs outline-none focus:border-sky-600"
             />
 
@@ -409,36 +459,65 @@ export const AdminDashboard: React.FC = () => {
                   <tr>
                     <th className="px-4 py-3 font-bold">Flat</th>
                     <th className="px-4 py-3 font-bold">Resident</th>
-                    <th className="px-4 py-3 font-bold">Login Email</th>
-                    <th className="px-4 py-3 font-bold">Phone</th>
-                    <th className="px-4 py-3 font-bold">Occupancy</th>
+                    <th className="px-4 py-3 font-bold">Type</th>
+                    <th className="px-4 py-3 font-bold">Family / Vehicles</th>
+                    <th className="px-4 py-3 font-bold">Medical / Emergency</th>
                     <th className="px-4 py-3 font-bold">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {state.flats
                     .filter((f) =>
-                      `${f.flatNumber} ${f.ownerName} ${f.email} ${f.phone}`
+                      `${f.flatNumber} ${f.ownerName} ${f.email} ${f.phone} ${f.vehicles.join(' ')} ${f.medicalEmergencyNote || ''}`
                         .toLowerCase()
                         .includes(flatSearch.toLowerCase())
                     )
                     .map((f) => (
                       <tr key={f.flatNumber} className="hover:bg-slate-50/70">
                         <td className="px-4 py-3 font-extrabold text-slate-900">{f.flatNumber}</td>
-                        <td className="px-4 py-3 font-medium text-slate-800">{f.ownerName}</td>
-                        <td className="px-4 py-3 text-slate-600">{f.email}</td>
-                        <td className="px-4 py-3 text-slate-600">{f.phone}</td>
                         <td className="px-4 py-3">
-                          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-semibold text-slate-700">
-                            {f.occupancy}
+                          <p className="font-semibold text-slate-800">{f.ownerName}</p>
+                          <p className="text-[11px] text-slate-500">{f.email || '—'}</p>
+                          <p className="text-[11px] text-slate-500">{f.phone || '—'}</p>
+                        </td>
+                        <td className="px-4 py-3">
+                          <span
+                            className={cn(
+                              'rounded-full px-2.5 py-0.5 font-bold',
+                              f.occupancy === 'Vacant'
+                                ? 'bg-slate-100 text-slate-500'
+                                : f.occupancy === 'Rented' || f.occupancy === 'Tenant'
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-emerald-100 text-emerald-800'
+                            )}
+                          >
+                            {f.occupancy === 'Tenant' ? 'Rented' : f.occupancy}
                           </span>
+                        </td>
+                        <td className="px-4 py-3 text-slate-600">
+                          <p>{f.membersCount || 0} member(s)</p>
+                          <p className="font-mono text-[11px] text-slate-500">
+                            {f.vehiclesCount ?? f.vehicles.length} veh: {f.vehicles.join(', ') || '—'}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3">
+                          {f.medicalEmergencyNote ? (
+                            <span className="inline-block rounded-lg bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700">
+                              {f.medicalEmergencyNote}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">None</span>
+                          )}
                         </td>
                         <td className="px-4 py-3">
                           <button
-                            onClick={() => setEditingFlat(f)}
+                            onClick={() => {
+                              setEditingFlat(f);
+                              setEditVehiclesText(f.vehicles.join(', '));
+                            }}
                             className="rounded-lg bg-sky-50 px-2.5 py-1 font-bold text-sky-700 hover:bg-sky-100"
                           >
-                            Edit
+                            Manage
                           </button>
                         </td>
                       </tr>
@@ -452,50 +531,150 @@ export const AdminDashboard: React.FC = () => {
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
+                    const parsedVehicles = editVehiclesText
+                      .split(',')
+                      .map((v) => v.trim().toUpperCase())
+                      .filter(Boolean);
                     updateFlat(editingFlat.flatNumber, {
                       ownerName: editingFlat.ownerName,
                       email: editingFlat.email,
                       phone: editingFlat.phone,
-                      occupancy: editingFlat.occupancy
+                      occupancy: editingFlat.occupancy,
+                      membersCount: Number(editingFlat.membersCount) || 0,
+                      vehiclesCount: Number(editingFlat.vehiclesCount ?? parsedVehicles.length),
+                      vehicles: parsedVehicles,
+                      medicalEmergencyNote: editingFlat.medicalEmergencyNote || '',
+                      emergencyContact: editingFlat.emergencyContact || ''
                     });
                     setEditingFlat(null);
                   }}
-                  className="w-full max-w-md space-y-3 rounded-3xl bg-white p-6 shadow-2xl"
+                  className="max-h-[90vh] w-full max-w-lg space-y-3 overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl"
                 >
-                  <h3 className="text-lg font-extrabold text-slate-900">Edit Flat {editingFlat.flatNumber}</h3>
-                  <input
-                    required
-                    value={editingFlat.ownerName}
-                    onChange={(e) => setEditingFlat({ ...editingFlat, ownerName: e.target.value })}
-                    placeholder="Owner / Tenant Name"
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm"
-                  />
-                  <input
-                    required
-                    type="email"
-                    value={editingFlat.email}
-                    onChange={(e) => setEditingFlat({ ...editingFlat, email: e.target.value })}
-                    placeholder="Owner Login Gmail"
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm"
-                  />
-                  <input
-                    required
-                    value={editingFlat.phone}
-                    onChange={(e) => setEditingFlat({ ...editingFlat, phone: e.target.value })}
-                    placeholder="Phone Number"
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm"
-                  />
-                  <select
-                    value={editingFlat.occupancy}
-                    onChange={(e) =>
-                      setEditingFlat({ ...editingFlat, occupancy: e.target.value as 'Owner' | 'Tenant' | 'Vacant' })
-                    }
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm"
-                  >
-                    <option value="Owner">Owner</option>
-                    <option value="Tenant">Tenant</option>
-                    <option value="Vacant">Vacant</option>
-                  </select>
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-lg font-extrabold text-slate-900">Manage Flat {editingFlat.flatNumber}</h3>
+                    {editingFlat.occupancy !== 'Vacant' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (window.confirm(`Move out ${editingFlat.ownerName} from ${editingFlat.flatNumber} and revoke their app access?`)) {
+                            vacateFlat(editingFlat.flatNumber);
+                            setEditingFlat(null);
+                          }
+                        }}
+                        className="rounded-xl bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100"
+                      >
+                        Move Out / Vacate
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <input
+                      required
+                      value={editingFlat.ownerName}
+                      onChange={(e) => setEditingFlat({ ...editingFlat, ownerName: e.target.value })}
+                      placeholder="Owner / Tenant Name"
+                      className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                    />
+                    <select
+                      value={editingFlat.occupancy === 'Tenant' ? 'Rented' : editingFlat.occupancy}
+                      onChange={(e) =>
+                        setEditingFlat({ ...editingFlat, occupancy: e.target.value as 'Owner' | 'Rented' | 'Vacant' })
+                      }
+                      className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold"
+                    >
+                      <option value="Owner">Owner</option>
+                      <option value="Rented">Rented (Tenant)</option>
+                      <option value="Vacant">Vacant</option>
+                    </select>
+                    <input
+                      type="email"
+                      value={editingFlat.email}
+                      onChange={(e) => setEditingFlat({ ...editingFlat, email: e.target.value })}
+                      placeholder="Login Gmail (verified)"
+                      className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                    />
+                    <input
+                      value={editingFlat.phone}
+                      onChange={(e) => setEditingFlat({ ...editingFlat, phone: e.target.value })}
+                      placeholder="Phone Number"
+                      className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                    />
+                    <div>
+                      <label className="mb-1 block text-[11px] font-bold text-slate-600">Total Family Members</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={editingFlat.membersCount}
+                        onChange={(e) => setEditingFlat({ ...editingFlat, membersCount: Number(e.target.value) || 0 })}
+                        className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-bold text-slate-600">Total Vehicles</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={editingFlat.vehiclesCount ?? editingFlat.vehicles.length}
+                        onChange={(e) =>
+                          setEditingFlat({ ...editingFlat, vehiclesCount: Number(e.target.value) || 0 })
+                        }
+                        className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-[11px] font-bold text-slate-600">
+                      Vehicle Numbers (comma separated)
+                    </label>
+                    <input
+                      value={editVehiclesText}
+                      onChange={(e) => setEditVehiclesText(e.target.value)}
+                      placeholder="MH 02 MJ 4821, MH 02 EW 9012"
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-[11px] font-bold text-rose-700">
+                      Medical / Emergency Note (private — shown on SOS only)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={editingFlat.medicalEmergencyNote || ''}
+                      onChange={(e) => setEditingFlat({ ...editingFlat, medicalEmergencyNote: e.target.value })}
+                      placeholder="e.g. Senior citizen — cardiac patient, wheelchair needed"
+                      className="w-full rounded-xl border border-rose-200 bg-rose-50/40 px-3 py-2 text-xs"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-[11px] font-bold text-slate-600">Emergency Contact</label>
+                    <input
+                      value={editingFlat.emergencyContact || ''}
+                      onChange={(e) => setEditingFlat({ ...editingFlat, emergencyContact: e.target.value })}
+                      placeholder="e.g. Son Rohan +91 98201..."
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                    />
+                  </div>
+
+                  {(editingFlat.previousResidents || []).length > 0 && (
+                    <div className="rounded-xl bg-slate-50 p-3">
+                      <p className="mb-1.5 text-[11px] font-bold uppercase text-slate-500">Past Residents History</p>
+                      <div className="space-y-1 text-[11px] text-slate-600">
+                        {(editingFlat.previousResidents || []).map((pr, idx) => (
+                          <div key={idx} className="flex justify-between gap-2">
+                            <span>
+                              <strong>{pr.name}</strong> ({pr.occupancy}) • {pr.phone}
+                            </span>
+                            <span className="text-slate-400">Left {new Date(pr.movedOutAt).toLocaleDateString()}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   <div className="flex gap-2 pt-2">
                     <button
                       type="button"
@@ -508,7 +687,7 @@ export const AdminDashboard: React.FC = () => {
                       type="submit"
                       className="flex-1 rounded-xl bg-sky-700 py-2.5 text-xs font-bold text-white"
                     >
-                      Save Flat
+                      Save Flat Details
                     </button>
                   </div>
                 </form>
