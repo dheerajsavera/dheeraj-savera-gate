@@ -156,9 +156,21 @@ export interface SOSAlert {
   acknowledgedBy?: string;
 }
 
+export interface AdminProfile {
+  id: string; // email (lowercase) used as doc ID for fast Firestore rules lookup
+  name: string;
+  email: string;
+  phone: string;
+  designation: string; // e.g. "Chairman", "Treasurer", "Committee Member"
+  isSuperAdmin?: boolean;
+  active: boolean;
+  createdAt: number;
+}
+
 export interface PastResidentRecord {
   name: string;
   email: string;
+  memberEmails?: string[];
   phone: string;
   occupancy: 'Owner' | 'Rented';
   movedOutAt: number;
@@ -182,7 +194,8 @@ export interface FlatDirectoryItem {
   floor: number;
   ownerName: string;
   phone: string;
-  email: string;
+  email: string; // primary login email
+  memberEmails?: string[]; // ALL authorized login emails (husband, wife, adult family members)
   occupancy: 'Owner' | 'Rented' | 'Tenant' | 'Vacant';
   membersCount: number;
   vehiclesCount?: number;
@@ -224,6 +237,7 @@ export interface AppState {
   sosAlerts: SOSAlert[];
   flats: FlatDirectoryItem[];
   guards: GuardProfile[];
+  admins: AdminProfile[];
   accessRequests: AccessRequest[];
   settings: SocietySettings;
   users: UserProfile[];

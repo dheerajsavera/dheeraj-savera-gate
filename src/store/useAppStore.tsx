@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useRef, useState, useCallb
 import { INITIAL_STATE } from '../data/seed';
 import type {
   AccessRequest,
+  AdminProfile,
   AmenityBooking,
   AppState,
   Complaint,
@@ -32,7 +33,7 @@ import {
 import { APP_CONFIG } from '../config/app';
 import { collection, deleteDoc, doc, onSnapshot, query, setDoc, updateDoc, where } from 'firebase/firestore';
 
-const STORAGE_KEY = 'dheeraj_savera_state_v4';
+const STORAGE_KEY = 'dheeraj_savera_state_v5';
 const CHANNEL_NAME = 'dheeraj_savera_realtime_sync';
 const SOCIETY_PATH = `societies/${APP_CONFIG.societyId}`;
 
@@ -117,15 +118,19 @@ interface StoreContextValue {
   // SOS
   triggerSOS: (type: SOSAlert['type'], message: string) => void;
   updateSOSStatus: (id: string, status: SOSAlert['status']) => void;
-  // Flats, Guards, Access Requests & Move-out (Admin-only mutations)
+  // Flats, Guards, Co-Admins, Access Requests & Move-out (Admin-only mutations)
   addFlat: (flat: FlatDirectoryItem) => void;
   updateFlat: (flatNumber: string, partial: Partial<FlatDirectoryItem>) => void;
+  bulkImportFlats: (flats: FlatDirectoryItem[]) => Promise<number>;
   vacateFlat: (flatNumber: string) => void;
   submitAccessRequest: (data: Omit<AccessRequest, 'id' | 'status' | 'createdAt'>) => void;
-  approveAccessRequest: (requestId: string) => void;
+  approveAccessRequest: (requestId: string, mode?: 'replace' | 'add_member') => void;
   rejectAccessRequest: (requestId: string) => void;
   addGuard: (data: Omit<GuardProfile, 'id' | 'createdAt' | 'active'>) => void;
   deleteGuard: (id: string) => void;
+  addCoAdmin: (data: Omit<AdminProfile, 'id' | 'createdAt' | 'active' | 'isSuperAdmin'>) => void;
+  deleteCoAdmin: (email: string) => void;
+  isSuperAdmin: boolean;
   seedCloudDirectory: () => Promise<void>;
   addVehicleToCurrentUser: (number: string, type: 'car' | 'bike') => void;
   addFamilyMemberToCurrentUser: (name: string, relation: string, phone?: string) => void;
@@ -147,7 +152,17 @@ function loadState(): AppState {
       ...INITIAL_STATE,
       ...parsed,
       guards: parsed.guards || INITIAL_STATE.guards,
+      admins: parsed.admins || INITIAL_STATE.admins,
       accessRequests: parsed.accessRequests || [],
+      flats: (parsed.flats || INITIAL_STATE.flats).map((f) => ({
+        ...f,
+        memberEmails:
+          f.memberEmails && f.memberEmails.length > 0
+            ? Array.from(new Set(f.memberEmails.map((e) => e.toLowerCase())))
+            : f.email
+            ? [f.email.toLowerCase()]
+            : []
+      })),
       settings: { ...INITIAL_STATE.settings, ...(parsed.settings || {}) }
     };
   } catch {
@@ -248,7 +263,10 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const { db } = getFirebaseServices();
     if (!db) return;
 
-    const isAdmin = APP_CONFIG.superAdminEmails.map((e) => e.toLowerCase()).includes(firebaseEmail.toLowerCase());
+    const emailLower = firebaseEmail.toLowerCase();
+    const isSuper = APP_CONFIG.superAdminEmails.map((e) => e.toLowerCase()).includes(emailLower);
+    const isCoAdminLocal = state.admins.some((a) => a.active && a.email.toLowerCase() === emailLower);
+    const isAdmin = isSuper || isCoAdminLocal;
 
     const bindCollection = <T extends { id?: string; flatNumber?: string }>(
       colName: string,
@@ -276,16 +294,19 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       );
     };
 
-    // Privacy-critical collections: Admin reads all; non-admin queries strictly their own email!
+    // Privacy-critical collections: Admin reads all; residents query strictly their own email (husband/wife via array-contains!)
     const flatsSource = isAdmin
       ? collection(db, SOCIETY_PATH, 'flats')
-      : query(collection(db, SOCIETY_PATH, 'flats'), where('email', '==', firebaseEmail.toLowerCase()));
+      : query(collection(db, SOCIETY_PATH, 'flats'), where('memberEmails', 'array-contains', emailLower));
     const guardsSource = isAdmin
       ? collection(db, SOCIETY_PATH, 'guards')
-      : query(collection(db, SOCIETY_PATH, 'guards'), where('email', '==', firebaseEmail.toLowerCase()));
+      : query(collection(db, SOCIETY_PATH, 'guards'), where('email', '==', emailLower));
     const reqSource = isAdmin
       ? collection(db, SOCIETY_PATH, 'accessRequests')
-      : query(collection(db, SOCIETY_PATH, 'accessRequests'), where('email', '==', firebaseEmail.toLowerCase()));
+      : query(collection(db, SOCIETY_PATH, 'accessRequests'), where('email', '==', emailLower));
+    const adminsSource = isAdmin
+      ? collection(db, SOCIETY_PATH, 'admins')
+      : doc(db, SOCIETY_PATH, 'admins', emailLower);
 
     const unsubs = [
       bindCollection<VisitorEntry>('visitors', 'visitors', true),
@@ -322,6 +343,28 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         },
         () => {}
       ),
+      isAdmin
+        ? onSnapshot(
+            adminsSource as ReturnType<typeof collection>,
+            (snap) => {
+              if (snap.empty) return;
+              const rows = snap.docs.map((d) => d.data() as AdminProfile);
+              setState((prev) => ({ ...prev, admins: rows }));
+            },
+            () => {}
+          )
+        : onSnapshot(
+            adminsSource as ReturnType<typeof doc>,
+            (snap) => {
+              if (!snap.exists()) return;
+              const row = snap.data() as AdminProfile;
+              setState((prev) => ({
+                ...prev,
+                admins: [row, ...prev.admins.filter((a) => a.email.toLowerCase() !== row.email.toLowerCase())]
+              }));
+            },
+            () => {}
+          ),
       onSnapshot(
         doc(db, SOCIETY_PATH, 'meta', 'settings'),
         (snap) => {
@@ -395,25 +438,43 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   }, [showToast]);
 
-  // Strict Role Resolution: Admin (superAdminEmails) > Guard (Admin-added) > Resident (Admin-added flat email) > Blocked
+  // Strict Role Resolution: Super Admin > Co-Admin > Guard > Resident (primary OR spouse/family email!) > Blocked
   useEffect(() => {
     if (!isFirebaseConfigured || !firebaseEmail) return;
 
     const emailLower = firebaseEmail.toLowerCase();
-    const isAdmin = APP_CONFIG.superAdminEmails.map((e) => e.toLowerCase()).includes(emailLower);
+    const isSuper = APP_CONFIG.superAdminEmails.map((e) => e.toLowerCase()).includes(emailLower);
 
-    if (isAdmin) {
+    if (isSuper) {
       setUnauthorizedEmail(null);
       setState((prev) => ({
         ...prev,
         currentUser: {
           id: firebaseUid || 'usr_super_admin',
-          name: 'Society Admin',
+          name: 'Main Admin',
           email: firebaseEmail,
           phone: APP_CONFIG.securityDeskPhone,
           role: 'admin',
-          avatarInitials: 'AD',
+          avatarInitials: 'SA',
           avatarColor: '#0369A1'
+        }
+      }));
+      return;
+    }
+
+    const matchedCoAdmin = state.admins.find((a) => a.active && a.email.toLowerCase() === emailLower);
+    if (matchedCoAdmin) {
+      setUnauthorizedEmail(null);
+      setState((prev) => ({
+        ...prev,
+        currentUser: {
+          id: firebaseUid || matchedCoAdmin.id,
+          name: matchedCoAdmin.name,
+          email: matchedCoAdmin.email,
+          phone: matchedCoAdmin.phone,
+          role: 'admin',
+          avatarInitials: getInitials(matchedCoAdmin.name),
+          avatarColor: '#0284C7'
         }
       }));
       return;
@@ -438,15 +499,19 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       return;
     }
 
-    const matchedFlat = state.flats.find((f) => f.email.toLowerCase() === emailLower);
+    // Match ANY authorized email on the flat (primary owner OR husband/wife/adult family member!)
+    const matchedFlat = state.flats.find((f) => {
+      const list = (f.memberEmails || []).map((e) => e.toLowerCase());
+      return f.email.toLowerCase() === emailLower || list.includes(emailLower);
+    });
     if (matchedFlat) {
       setUnauthorizedEmail(null);
       setState((prev) => ({
         ...prev,
         currentUser: {
-          id: firebaseUid || `flat_${matchedFlat.flatNumber}`,
+          id: firebaseUid || `flat_${matchedFlat.flatNumber}_${emailLower}`,
           name: matchedFlat.ownerName,
-          email: matchedFlat.email,
+          email: firebaseEmail,
           phone: matchedFlat.phone,
           role: 'resident',
           tower: matchedFlat.tower,
@@ -467,7 +532,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     // Signed in via Firebase, but NOT registered by Admin yet -> strictly deny access!
     setUnauthorizedEmail(firebaseEmail);
     setState((prev) => ({ ...prev, currentUser: null }));
-  }, [firebaseEmail, firebaseUid, state.flats, state.guards]);
+  }, [firebaseEmail, firebaseUid, state.flats, state.guards, state.admins]);
 
   // Also persist on login/logout without overwriting other tabs' active user
   const updateLocalCurrentUser = useCallback((user: UserProfile | null) => {
@@ -984,7 +1049,16 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const addFlat = useCallback(
     (flat: FlatDirectoryItem) => {
-      const normalized = { ...flat, flatNumber: flat.flatNumber.trim().toUpperCase(), email: flat.email.trim().toLowerCase() };
+      const primary = flat.email.trim().toLowerCase();
+      const members = Array.from(
+        new Set([...(primary ? [primary] : []), ...(flat.memberEmails || []).map((e) => e.trim().toLowerCase()).filter(Boolean)])
+      );
+      const normalized: FlatDirectoryItem = {
+        ...flat,
+        flatNumber: flat.flatNumber.trim().toUpperCase(),
+        email: primary || members[0] || '',
+        memberEmails: members
+      };
       commit((prev) => ({
         ...prev,
         flats: [normalized, ...prev.flats.filter((f) => f.flatNumber !== normalized.flatNumber)]
@@ -1002,10 +1076,16 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         ...prev,
         flats: prev.flats.map((f) => {
           if (f.flatNumber !== flatNumber) return f;
+          const primary = (partial.email ?? f.email).trim().toLowerCase();
+          const rawMembers = partial.memberEmails ?? f.memberEmails ?? [];
+          const members = Array.from(
+            new Set([...(primary ? [primary] : []), ...rawMembers.map((e) => e.trim().toLowerCase()).filter(Boolean)])
+          );
           updated = {
             ...f,
             ...partial,
-            email: (partial.email ?? f.email).trim().toLowerCase()
+            email: primary || members[0] || '',
+            memberEmails: members
           };
           return updated;
         })
@@ -1016,7 +1096,41 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [commit, showToast]
   );
 
-  // Move-out / Vacate flat: archives previous resident & immediately revokes their app access!
+  const bulkImportFlats = useCallback(
+    async (incoming: FlatDirectoryItem[]): Promise<number> => {
+      if (!incoming.length) return 0;
+      const mergedList: FlatDirectoryItem[] = [];
+      commit((prev) => {
+        const byFlat = new Map<string, FlatDirectoryItem>();
+        for (const f of prev.flats) byFlat.set(f.flatNumber, f);
+        for (const row of incoming) {
+          const prevFlat = byFlat.get(row.flatNumber);
+          const members = Array.from(
+            new Set([
+              ...(row.email ? [row.email.toLowerCase()] : []),
+              ...(row.memberEmails || []).map((e) => e.toLowerCase())
+            ])
+          );
+          const finalFlat: FlatDirectoryItem = {
+            ...(prevFlat || {}),
+            ...row,
+            email: row.email.toLowerCase() || members[0] || '',
+            memberEmails: members,
+            previousResidents: prevFlat?.previousResidents || []
+          };
+          byFlat.set(row.flatNumber, finalFlat);
+          mergedList.push(finalFlat);
+        }
+        return { ...prev, flats: Array.from(byFlat.values()).sort((a, b) => a.flatNumber.localeCompare(b.flatNumber)) };
+      });
+      await Promise.all(mergedList.map((f) => syncDocToFirestore('flats', f.flatNumber, f)));
+      showToast(`Imported ${mergedList.length} flats from spreadsheet!`, 'success');
+      return mergedList.length;
+    },
+    [commit, showToast]
+  );
+
+  // Move-out / Vacate flat: archives previous resident(s) & immediately revokes ALL logins (husband + wife)!
   const vacateFlat = useCallback(
     (flatNumber: string) => {
       let updated: FlatDirectoryItem | undefined;
@@ -1027,6 +1141,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           const record: PastResidentRecord = {
             name: f.ownerName,
             email: f.email,
+            memberEmails: f.memberEmails || (f.email ? [f.email] : []),
             phone: f.phone,
             occupancy: f.occupancy === 'Rented' || f.occupancy === 'Tenant' ? 'Rented' : 'Owner',
             movedOutAt: Date.now()
@@ -1035,6 +1150,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             ...f,
             ownerName: 'Vacant',
             email: '',
+            memberEmails: [],
             phone: '',
             occupancy: 'Vacant',
             membersCount: 0,
@@ -1048,7 +1164,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         })
       }));
       if (updated) syncDocToFirestore('flats', flatNumber, updated);
-      showToast(`Flat ${flatNumber} vacated & previous resident access revoked`, 'info');
+      showToast(`Flat ${flatNumber} vacated & all previous logins revoked`, 'info');
     },
     [commit, showToast]
   );
@@ -1074,47 +1190,67 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
 
   const approveAccessRequest = useCallback(
-    (requestId: string) => {
+    (requestId: string, mode: 'replace' | 'add_member' = 'replace') => {
       const req = state.accessRequests.find((r) => r.id === requestId);
       if (!req) return;
+      const reqEmail = req.email.toLowerCase();
       const tower = req.flatNumber.split('-')[0] || 'A';
       const floor = parseInt(req.flatNumber.split('-')[1]?.[0] || '1', 10) || 1;
       let updatedFlat: FlatDirectoryItem | undefined;
 
       commit((prev) => {
         const existing = prev.flats.find((f) => f.flatNumber === req.flatNumber);
-        const history: PastResidentRecord[] = existing?.previousResidents || [];
-        const archivePrev =
-          existing && existing.email && existing.email.toLowerCase() !== req.email.toLowerCase() && existing.occupancy !== 'Vacant'
-            ? [
-                {
-                  name: existing.ownerName,
-                  email: existing.email,
-                  phone: existing.phone,
-                  occupancy: (existing.occupancy === 'Rented' || existing.occupancy === 'Tenant'
-                    ? 'Rented'
-                    : 'Owner') as 'Owner' | 'Rented',
-                  movedOutAt: Date.now()
-                },
-                ...history
-              ]
-            : history;
 
-        updatedFlat = {
-          flatNumber: req.flatNumber,
-          tower,
-          floor,
-          ownerName: req.name,
-          email: req.email.toLowerCase(),
-          phone: req.phone,
-          occupancy: req.occupancy,
-          membersCount: existing?.membersCount || 2,
-          vehiclesCount: existing?.vehiclesCount || 0,
-          vehicles: existing?.vehicles || [],
-          medicalEmergencyNote: existing?.medicalEmergencyNote || '',
-          emergencyContact: existing?.emergencyContact || '',
-          previousResidents: archivePrev
-        };
+        if (mode === 'add_member' && existing) {
+          // Keep primary owner AND add spouse/family email into memberEmails!
+          const nextMembers = Array.from(
+            new Set([
+              ...(existing.email ? [existing.email.toLowerCase()] : []),
+              ...(existing.memberEmails || []).map((e) => e.toLowerCase()),
+              reqEmail
+            ])
+          );
+          updatedFlat = {
+            ...existing,
+            email: existing.email || reqEmail,
+            memberEmails: nextMembers
+          };
+        } else {
+          const history: PastResidentRecord[] = existing?.previousResidents || [];
+          const archivePrev =
+            existing && existing.email && existing.email.toLowerCase() !== reqEmail && existing.occupancy !== 'Vacant'
+              ? [
+                  {
+                    name: existing.ownerName,
+                    email: existing.email,
+                    memberEmails: existing.memberEmails || [existing.email],
+                    phone: existing.phone,
+                    occupancy: (existing.occupancy === 'Rented' || existing.occupancy === 'Tenant'
+                      ? 'Rented'
+                      : 'Owner') as 'Owner' | 'Rented',
+                    movedOutAt: Date.now()
+                  },
+                  ...history
+                ]
+              : history;
+
+          updatedFlat = {
+            flatNumber: req.flatNumber,
+            tower,
+            floor,
+            ownerName: req.name,
+            email: reqEmail,
+            memberEmails: [reqEmail],
+            phone: req.phone,
+            occupancy: req.occupancy,
+            membersCount: existing?.membersCount || 2,
+            vehiclesCount: existing?.vehiclesCount || 0,
+            vehicles: existing?.vehicles || [],
+            medicalEmergencyNote: existing?.medicalEmergencyNote || '',
+            emergencyContact: existing?.emergencyContact || '',
+            previousResidents: archivePrev
+          };
+        }
 
         return {
           ...prev,
@@ -1125,7 +1261,12 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       if (updatedFlat) syncDocToFirestore('flats', req.flatNumber, updatedFlat);
       syncDocToFirestore('accessRequests', requestId, { status: 'approved' });
-      showToast(`Approved ${req.name} for Flat ${req.flatNumber}!`, 'success');
+      showToast(
+        mode === 'add_member'
+          ? `Added ${req.name} as co-resident on Flat ${req.flatNumber}!`
+          : `Approved ${req.name} for Flat ${req.flatNumber}!`,
+        'success'
+      );
     },
     [state.accessRequests, commit, showToast]
   );
@@ -1167,6 +1308,52 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [commit, showToast]
   );
 
+  const addCoAdmin = useCallback(
+    (data: Omit<AdminProfile, 'id' | 'createdAt' | 'active' | 'isSuperAdmin'>) => {
+      const emailLower = data.email.trim().toLowerCase();
+      if (!emailLower.includes('@')) return;
+      const admin: AdminProfile = {
+        ...data,
+        id: emailLower,
+        email: emailLower,
+        active: true,
+        isSuperAdmin: false,
+        createdAt: Date.now()
+      };
+      commit((prev) => ({
+        ...prev,
+        admins: [admin, ...prev.admins.filter((a) => a.email.toLowerCase() !== emailLower)]
+      }));
+      syncDocToFirestore('admins', emailLower, admin);
+      showToast(`${admin.name} granted Admin access (${emailLower})`, 'success');
+    },
+    [commit, showToast]
+  );
+
+  const deleteCoAdmin = useCallback(
+    (email: string) => {
+      const emailLower = email.trim().toLowerCase();
+      if (APP_CONFIG.superAdminEmails.map((e) => e.toLowerCase()).includes(emailLower)) {
+        showToast('Main Super Admin cannot be removed', 'alert');
+        return;
+      }
+      commit((prev) => ({
+        ...prev,
+        admins: prev.admins.filter((a) => a.email.toLowerCase() !== emailLower)
+      }));
+      deleteDocFromFirestore('admins', emailLower);
+      showToast('Co-Admin access revoked', 'info');
+    },
+    [commit, showToast]
+  );
+
+  const isSuperAdmin =
+    !isFirebaseConfigured ||
+    Boolean(
+      state.currentUser?.email &&
+        APP_CONFIG.superAdminEmails.map((e) => e.toLowerCase()).includes(state.currentUser.email.toLowerCase())
+    );
+
   const seedCloudDirectory = useCallback(async () => {
     if (!isFirebaseConfigured) {
       showToast('Connect Firebase first', 'info');
@@ -1176,13 +1363,14 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       await Promise.all([
         ...state.flats.map((f) => syncDocToFirestore('flats', f.flatNumber, f)),
         ...state.guards.map((g) => syncDocToFirestore('guards', g.id, g)),
+        ...state.admins.map((a) => syncDocToFirestore('admins', a.email.toLowerCase(), a)),
         syncDocToFirestore('meta', 'settings', state.settings)
       ]);
-      showToast(`Synced ${state.flats.length} flats & ${state.guards.length} guards to Firebase!`, 'success');
+      showToast(`Synced ${state.flats.length} flats, ${state.guards.length} guards & ${state.admins.length} admins!`, 'success');
     } catch {
       showToast('Sync failed — check Firestore rules', 'alert');
     }
-  }, [state.flats, state.guards, state.settings, showToast]);
+  }, [state.flats, state.guards, state.admins, state.settings, showToast]);
 
   const addVehicleToCurrentUser = useCallback(
     (number: string, type: 'car' | 'bike') => {
@@ -1295,12 +1483,16 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         updateSOSStatus,
         addFlat,
         updateFlat,
+        bulkImportFlats,
         vacateFlat,
         submitAccessRequest,
         approveAccessRequest,
         rejectAccessRequest,
         addGuard,
         deleteGuard,
+        addCoAdmin,
+        deleteCoAdmin,
+        isSuperAdmin,
         seedCloudDirectory,
         addVehicleToCurrentUser,
         addFamilyMemberToCurrentUser,

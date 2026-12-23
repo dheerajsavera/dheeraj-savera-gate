@@ -4,6 +4,7 @@ import {
   Building2,
   CheckCircle2,
   Download,
+  FileSpreadsheet,
   IndianRupee,
   LayoutDashboard,
   LogOut,
@@ -14,17 +15,20 @@ import {
   RefreshCw,
   Settings,
   Shield,
+  ShieldCheck,
   Trash2,
+  Upload,
   Users,
   XCircle
 } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { cn, exportToCsv, formatCurrency, formatRelativeTime, formatTime } from '../lib/utils';
+import { downloadFlatsSampleTemplate, exportFlatsToExcel, parseFlatsSpreadsheet } from '../lib/excel';
 import type { ComplaintStatus, FlatDirectoryItem, HelpRole, NoticePriority } from '../types';
 import { isFirebaseConfigured } from '../lib/firebase';
 import { ThemeModal } from '../components/ThemeModal';
 
-type AdminTab = 'overview' | 'residents' | 'guards' | 'notices' | 'complaints' | 'billing' | 'staff' | 'settings';
+type AdminTab = 'overview' | 'residents' | 'guards' | 'admins' | 'notices' | 'complaints' | 'billing' | 'staff' | 'settings';
 
 export const AdminDashboard: React.FC = () => {
   const {
@@ -38,17 +42,22 @@ export const AdminDashboard: React.FC = () => {
     verifyBillPayment,
     addFlat,
     updateFlat,
+    bulkImportFlats,
     vacateFlat,
     approveAccessRequest,
     rejectAccessRequest,
     addGuard,
     deleteGuard,
+    addCoAdmin,
+    deleteCoAdmin,
+    isSuperAdmin,
     seedCloudDirectory,
     addDailyHelp,
     updateSOSStatus,
     updateSettings,
     pruneOldVisitorPhotos,
-    resetDemoData
+    resetDemoData,
+    showToast
   } = useAppStore();
 
   const [tab, setTab] = useState<AdminTab>('overview');
@@ -78,6 +87,15 @@ export const AdminDashboard: React.FC = () => {
   const [flatSearch, setFlatSearch] = useState('');
   const [editingFlat, setEditingFlat] = useState<FlatDirectoryItem | null>(null);
   const [editVehiclesText, setEditVehiclesText] = useState('');
+  const [editMemberEmailsText, setEditMemberEmailsText] = useState('');
+  const [excelPreview, setExcelPreview] = useState<FlatDirectoryItem[] | null>(null);
+  const [importingExcel, setImportingExcel] = useState(false);
+
+  // Co-Admin form (Main Super Admin only)
+  const [aName, setAName] = useState('');
+  const [aEmail, setAEmail] = useState('');
+  const [aPhone, setAPhone] = useState('');
+  const [aDesig, setADesig] = useState('Committee Member');
 
   // Guard account form
   const [gName, setGName] = useState('');
@@ -137,6 +155,7 @@ export const AdminDashboard: React.FC = () => {
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     { id: 'residents', label: 'Flats & Residents', icon: Building2, badge: pendingRequests.length },
     { id: 'guards', label: 'Security Guards', icon: Shield, badge: state.guards.length },
+    { id: 'admins', label: 'Admins', icon: ShieldCheck, badge: state.admins.length },
     { id: 'notices', label: 'Notices & Polls', icon: Megaphone },
     { id: 'complaints', label: 'Helpdesk', icon: MessageSquare, badge: kpis.openTickets },
     { id: 'billing', label: 'Zero-Fee Billing', icon: IndianRupee, badge: kpis.pendingProofs },
@@ -332,11 +351,55 @@ export const AdminDashboard: React.FC = () => {
         {/* FLATS & RESIDENTS (Admin-only add/edit resident details, family, vehicles, medical notes & move-out) */}
         {tab === 'residents' && (
           <div className="space-y-5">
-            <div>
-              <h1 className="text-2xl font-extrabold text-slate-900">Flats &amp; Residents</h1>
-              <p className="text-sm text-slate-500">
-                Manage Owner / Rented status, family count, vehicles, medical notes, access approvals &amp; move-outs.
-              </p>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h1 className="text-2xl font-extrabold text-slate-900">Flats &amp; Residents</h1>
+                <p className="text-sm text-slate-500">
+                  Add multiple family emails (husband &amp; wife), import Excel sheets, manage Owner/Rented, vehicles, medical notes &amp; move-outs.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={downloadFlatsSampleTemplate}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                >
+                  <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
+                  Sample Excel
+                </button>
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-800">
+                  <Upload className="h-4 w-4" />
+                  Import Excel / CSV
+                  <input
+                    type="file"
+                    accept=".xlsx,.xls,.csv"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!file) return;
+                      try {
+                        const rows = await parseFlatsSpreadsheet(file);
+                        if (!rows.length) {
+                          showToast('No valid flat rows found in file', 'alert');
+                          return;
+                        }
+                        setExcelPreview(rows);
+                      } catch {
+                        showToast('Could not read Excel file — use the sample template', 'alert');
+                      }
+                    }}
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => exportFlatsToExcel(state.flats)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                >
+                  <Download className="h-4 w-4 text-sky-700" />
+                  Export Excel
+                </button>
+              </div>
             </div>
 
             {/* PENDING ACCESS REQUESTS QUEUE */}
@@ -362,7 +425,7 @@ export const AdminDashboard: React.FC = () => {
                           {req.email} • {req.phone}
                         </p>
                       </div>
-                      <div className="flex gap-2">
+                      <div className="flex flex-wrap gap-2">
                         <button
                           onClick={() => rejectAccessRequest(req.id)}
                           className="rounded-xl bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100"
@@ -370,7 +433,14 @@ export const AdminDashboard: React.FC = () => {
                           Reject
                         </button>
                         <button
-                          onClick={() => approveAccessRequest(req.id)}
+                          onClick={() => approveAccessRequest(req.id, 'add_member')}
+                          className="rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-700"
+                          title="Keep existing owner/spouse on this flat and add this email too"
+                        >
+                          + Add to Family
+                        </button>
+                        <button
+                          onClick={() => approveAccessRequest(req.id, 'replace')}
                           className="rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
                         >
                           Approve
@@ -480,7 +550,9 @@ export const AdminDashboard: React.FC = () => {
                         <td className="px-4 py-3 font-extrabold text-slate-900">{f.flatNumber}</td>
                         <td className="px-4 py-3">
                           <p className="font-semibold text-slate-800">{f.ownerName}</p>
-                          <p className="text-[11px] text-slate-500">{f.email || '—'}</p>
+                          <p className="text-[11px] text-slate-500">
+                            {(f.memberEmails && f.memberEmails.length > 0 ? f.memberEmails : f.email ? [f.email] : []).join(', ') || '—'}
+                          </p>
                           <p className="text-[11px] text-slate-500">{f.phone || '—'}</p>
                         </td>
                         <td className="px-4 py-3">
@@ -517,6 +589,10 @@ export const AdminDashboard: React.FC = () => {
                             onClick={() => {
                               setEditingFlat(f);
                               setEditVehiclesText(f.vehicles.join(', '));
+                              const extra = (f.memberEmails || []).filter(
+                                (em) => em.toLowerCase() !== (f.email || '').toLowerCase()
+                              );
+                              setEditMemberEmailsText(extra.join(', '));
                             }}
                             className="rounded-lg bg-sky-50 px-2.5 py-1 font-bold text-sky-700 hover:bg-sky-100"
                           >
@@ -529,6 +605,76 @@ export const AdminDashboard: React.FC = () => {
               </table>
             </div>
 
+            {excelPreview && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 p-4 backdrop-blur-sm">
+                <div className="flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl">
+                  <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+                    <div>
+                      <h3 className="text-lg font-extrabold text-slate-900">
+                        Preview Excel Import ({excelPreview.length} flats)
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        Existing flats matching these numbers will be updated; new flats will be added.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex-1 overflow-auto p-4">
+                    <table className="w-full text-left text-[11px]">
+                      <thead className="bg-slate-50 text-slate-500">
+                        <tr>
+                          <th className="px-2 py-2 font-bold">Flat</th>
+                          <th className="px-2 py-2 font-bold">Name</th>
+                          <th className="px-2 py-2 font-bold">All Login Emails</th>
+                          <th className="px-2 py-2 font-bold">Phone</th>
+                          <th className="px-2 py-2 font-bold">Type</th>
+                          <th className="px-2 py-2 font-bold">Vehicles</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {excelPreview.slice(0, 50).map((row) => (
+                          <tr key={row.flatNumber}>
+                            <td className="px-2 py-2 font-extrabold">{row.flatNumber}</td>
+                            <td className="px-2 py-2">{row.ownerName}</td>
+                            <td className="px-2 py-2 text-slate-600">{(row.memberEmails || []).join(', ') || '—'}</td>
+                            <td className="px-2 py-2">{row.phone || '—'}</td>
+                            <td className="px-2 py-2">{row.occupancy}</td>
+                            <td className="px-2 py-2 font-mono">{row.vehicles.join(', ') || '—'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    {excelPreview.length > 50 && (
+                      <p className="mt-2 text-center text-xs text-slate-400">
+                        Showing first 50 of {excelPreview.length} rows…
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex justify-end gap-2 border-t border-slate-100 px-6 py-4">
+                    <button
+                      type="button"
+                      onClick={() => setExcelPreview(null)}
+                      className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-700"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={importingExcel}
+                      onClick={async () => {
+                        setImportingExcel(true);
+                        await bulkImportFlats(excelPreview);
+                        setImportingExcel(false);
+                        setExcelPreview(null);
+                      }}
+                      className="rounded-xl bg-emerald-700 px-5 py-2 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-60"
+                    >
+                      {importingExcel ? 'Importing…' : `Import ${excelPreview.length} Flats`}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {editingFlat && (
               <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm">
                 <form
@@ -538,9 +684,18 @@ export const AdminDashboard: React.FC = () => {
                       .split(',')
                       .map((v) => v.trim().toUpperCase())
                       .filter(Boolean);
+                    const primaryLower = editingFlat.email.trim().toLowerCase();
+                    const extraEmails = editMemberEmailsText
+                      .split(/[,;\n]+/)
+                      .map((em) => em.trim().toLowerCase())
+                      .filter((em) => em.includes('@'));
+                    const allMemberEmails = Array.from(
+                      new Set([...(primaryLower ? [primaryLower] : []), ...extraEmails])
+                    );
                     updateFlat(editingFlat.flatNumber, {
                       ownerName: editingFlat.ownerName,
-                      email: editingFlat.email,
+                      email: primaryLower,
+                      memberEmails: allMemberEmails,
                       phone: editingFlat.phone,
                       occupancy: editingFlat.occupancy,
                       membersCount: Number(editingFlat.membersCount) || 0,
@@ -625,6 +780,18 @@ export const AdminDashboard: React.FC = () => {
                         className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
                       />
                     </div>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-[11px] font-bold text-slate-600">
+                      Spouse / Family Login Emails (comma separated — both phones ring!)
+                    </label>
+                    <input
+                      value={editMemberEmailsText}
+                      onChange={(e) => setEditMemberEmailsText(e.target.value)}
+                      placeholder="wife@gmail.com, son@gmail.com"
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                    />
                   </div>
 
                   <div>
@@ -776,6 +943,106 @@ export const AdminDashboard: React.FC = () => {
                   >
                     <Trash2 className="h-3.5 w-3.5" /> Revoke
                   </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* ADMINS MANAGEMENT (Only Main Super Admin can grant/revoke Co-Admin access) */}
+        {tab === 'admins' && (
+          <div className="space-y-5">
+            <div>
+              <h1 className="text-2xl font-extrabold text-slate-900">Admins &amp; Committee</h1>
+              <p className="text-sm text-slate-500">
+                The <strong>Main Admin</strong> can grant or revoke full Admin access for Chairman, Treasurer, Secretary,
+                or Committee members.
+              </p>
+            </div>
+
+            {isSuperAdmin ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!aName.trim() || !aEmail.trim()) return;
+                  addCoAdmin({
+                    name: aName.trim(),
+                    email: aEmail.trim().toLowerCase(),
+                    phone: aPhone.trim(),
+                    designation: aDesig.trim() || 'Committee Member'
+                  });
+                  setAName('');
+                  setAEmail('');
+                  setAPhone('');
+                }}
+                className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-soft sm:grid-cols-5"
+              >
+                <input
+                  required
+                  value={aName}
+                  onChange={(e) => setAName(e.target.value)}
+                  placeholder="Admin Name"
+                  className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                />
+                <input
+                  required
+                  type="email"
+                  value={aEmail}
+                  onChange={(e) => setAEmail(e.target.value)}
+                  placeholder="Login Gmail *"
+                  className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                />
+                <input
+                  value={aPhone}
+                  onChange={(e) => setAPhone(e.target.value)}
+                  placeholder="Phone"
+                  className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                />
+                <input
+                  value={aDesig}
+                  onChange={(e) => setADesig(e.target.value)}
+                  placeholder="Role (e.g. Chairman)"
+                  className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                />
+                <button className="rounded-xl bg-sky-700 px-4 py-2 text-xs font-bold text-white hover:bg-sky-800">
+                  + Grant Admin
+                </button>
+              </form>
+            ) : (
+              <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs font-semibold text-amber-800">
+                Only the Main Super Admin (<strong>dheerajsavera.chs@gmail.com</strong>) can add or remove Co-Admins.
+              </div>
+            )}
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              {state.admins.map((a) => (
+                <div
+                  key={a.email}
+                  className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-soft"
+                >
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <p className="text-sm font-extrabold text-slate-900">{a.name}</p>
+                      <span
+                        className={cn(
+                          'rounded-full px-2 py-0.5 text-[10px] font-bold',
+                          a.isSuperAdmin ? 'bg-sky-100 text-sky-800' : 'bg-slate-100 text-slate-700'
+                        )}
+                      >
+                        {a.isSuperAdmin ? 'Main Admin' : a.designation}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-600">{a.email}</p>
+                    {a.phone && <p className="text-[11px] text-slate-500">{a.phone}</p>}
+                  </div>
+                  {!a.isSuperAdmin && isSuperAdmin && (
+                    <button
+                      onClick={() => deleteCoAdmin(a.email)}
+                      className="inline-flex items-center gap-1 rounded-xl bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" /> Revoke
+                    </button>
+                  )}
                 </div>
               ))}
             </div>

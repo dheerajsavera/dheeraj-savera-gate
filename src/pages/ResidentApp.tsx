@@ -961,6 +961,16 @@ export const ResidentApp: React.FC = () => {
                       </p>
                     </div>
                   </div>
+                  {(myFlatInfo.memberEmails || []).length > 0 && (
+                    <div className="mt-2.5 rounded-xl bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
+                      <p className="text-[10px] font-semibold uppercase text-slate-400">
+                        Authorized Logins ({(myFlatInfo.memberEmails || []).length})
+                      </p>
+                      <p className="mt-0.5 break-all font-medium text-slate-700">
+                        {(myFlatInfo.memberEmails || []).join(', ')}
+                      </p>
+                    </div>
+                  )}
                   {myFlatInfo.medicalEmergencyNote && (
                     <div className="mt-2.5 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-800">
                       <strong>Medical / Emergency Note:</strong> {myFlatInfo.medicalEmergencyNote}

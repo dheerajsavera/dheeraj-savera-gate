@@ -3,8 +3,9 @@ service cloud.firestore {
   match /databases/{database}/documents {
     // STRICT ROLE-BASED & EMAIL-VERIFIED RULES FOR DHEERAJ SAVERA
     // - Only verified emails (Google Sign-In or verified Firebase link) gain access.
-    // - Super Admin (dheerajsavera.chs@gmail.com) manages all flats, phones, guards, medical notes, notices, bills & requests.
-    // - Residents can ONLY read their own flat document (matching their verified email) — never another flat's phone or medical info!
+    // - Main Super Admin (dheerajsavera.chs@gmail.com) manages Co-Admins + full society.
+    // - Co-Admins (added by Main Admin under /admins/{email}) share Admin Console privileges.
+    // - Residents (primary email OR any spouse/family email in memberEmails) can read ONLY their own flat!
 
     function isVerifiedUser() {
       return request.auth != null
@@ -13,88 +14,109 @@ service cloud.firestore {
     }
 
     function email() {
-      return request.auth.token.email;
+      return request.auth.token.email.lower();
     }
 
     function isSuperAdmin() {
       return isVerifiedUser() && email() == 'dheerajsavera.chs@gmail.com';
     }
 
+    function isCoAdmin(societyId) {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/societies/$(societyId)/admins/$(email()))
+        && get(/databases/$(database)/documents/societies/$(societyId)/admins/$(email())).data.active == true;
+    }
+
+    function isAdmin(societyId) {
+      return isSuperAdmin() || isCoAdmin(societyId);
+    }
+
     match /societies/{societyId} {
       allow read: if isVerifiedUser();
-      allow write: if isSuperAdmin();
+      allow write: if isAdmin(societyId);
 
-      // Flats (phones, family count, vehicles, medical notes): Admin reads/writes all; resident reads ONLY their own flat!
+      // Co-Admins list: ONLY Main Super Admin can grant/revoke Admin access!
+      match /admins/{adminEmail} {
+        allow read: if isAdmin(societyId) || (isVerifiedUser() && adminEmail == email());
+        allow write: if isSuperAdmin();
+      }
+
+      // Flats (phones, family count, vehicles, medical notes): Admin reads/writes all;
+      // Husband, wife, or any family member in memberEmails reads ONLY their own flat!
       match /flats/{flatId} {
-        allow read: if isSuperAdmin() || (isVerifiedUser() && resource.data.email == email());
-        allow write: if isSuperAdmin();
+        allow read: if isAdmin(societyId)
+          || (isVerifiedUser() && (
+            resource.data.email == email()
+            || (resource.data.memberEmails is list && email() in resource.data.memberEmails)
+          ));
+        allow write: if isAdmin(societyId);
       }
 
-      // Guard accounts: ONLY Admin writes; verified users can check their own guard row
+      // Guard accounts: ONLY Admin writes; verified users check their own guard doc
       match /guards/{guardId} {
-        allow read: if isSuperAdmin() || (isVerifiedUser() && resource.data.email == email());
-        allow write: if isSuperAdmin();
+        allow read: if isAdmin(societyId) || (isVerifiedUser() && resource.data.email == email());
+        allow write: if isAdmin(societyId);
       }
 
-      // Flat Access Requests: verified users can submit ONLY for their own email; Admin approves/rejects
+      // Flat Access Requests: verified users submit for their own email; Admin approves/rejects
       match /accessRequests/{reqId} {
-        allow read: if isSuperAdmin() || (isVerifiedUser() && resource.data.email == email());
+        allow read: if isAdmin(societyId) || (isVerifiedUser() && resource.data.email == email());
         allow create: if isVerifiedUser() && request.resource.data.email == email();
-        allow update, delete: if isSuperAdmin();
+        allow update, delete: if isAdmin(societyId);
       }
 
       // Settings: ONLY Admin writes
       match /meta/{docId} {
         allow read: if isVerifiedUser();
-        allow write: if isSuperAdmin();
+        allow write: if isAdmin(societyId);
       }
 
       // Visitors: verified residents/guards manage entries; only Admin deletes
       match /visitors/{visitorId} {
         allow read, create, update: if isVerifiedUser();
-        allow delete: if isSuperAdmin();
+        allow delete: if isAdmin(societyId);
       }
 
       // Daily help attendance
       match /dailyHelp/{helpId} {
         allow read, update: if isVerifiedUser();
-        allow create, delete: if isSuperAdmin();
+        allow create, delete: if isAdmin(societyId);
       }
 
       // Notices: ONLY Admin writes
       match /notices/{noticeId} {
         allow read: if isVerifiedUser();
-        allow write: if isSuperAdmin();
+        allow write: if isAdmin(societyId);
       }
 
       // Polls: Admin creates, residents vote
       match /polls/{pollId} {
         allow read, update: if isVerifiedUser();
-        allow create, delete: if isSuperAdmin();
+        allow create, delete: if isAdmin(societyId);
       }
 
       // Complaints
       match /complaints/{cmpId} {
         allow read, create, update: if isVerifiedUser();
-        allow delete: if isSuperAdmin();
+        allow delete: if isAdmin(societyId);
       }
 
       // Bookings
       match /bookings/{bkId} {
         allow read, create, update: if isVerifiedUser();
-        allow delete: if isSuperAdmin();
+        allow delete: if isAdmin(societyId);
       }
 
       // Bills
       match /bills/{billId} {
         allow read, update: if isVerifiedUser();
-        allow create, delete: if isSuperAdmin();
+        allow create, delete: if isAdmin(societyId);
       }
 
       // SOS Emergency alerts
       match /sosAlerts/{sosId} {
         allow read, create, update: if isVerifiedUser();
-        allow delete: if isSuperAdmin();
+        allow delete: if isAdmin(societyId);
       }
     }
   }

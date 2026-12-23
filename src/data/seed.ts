@@ -121,8 +121,23 @@ export const INITIAL_STATE: AppState = {
       createdAt: now - 30 * day
     }
   ],
+  admins: [
+    {
+      id: 'dheerajsavera.chs@gmail.com',
+      name: 'Main Society Admin',
+      email: 'dheerajsavera.chs@gmail.com',
+      phone: '+91 98200 00112',
+      designation: 'Super Admin',
+      isSuperAdmin: true,
+      active: true,
+      createdAt: now - 30 * day
+    }
+  ],
   accessRequests: [],
-  flats: generateInitialFlats(),
+  flats: generateInitialFlats().map((f) => ({
+    ...f,
+    memberEmails: f.email ? [f.email.toLowerCase()] : []
+  })),
   visitors: [
     {
       id: 'vis_pending_1',
