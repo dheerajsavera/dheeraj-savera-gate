@@ -45,6 +45,7 @@ import type { AmenityBooking, ComplaintCategory, MaintenanceBill, SOSAlert, Visi
 import { QrCodeView } from '../components/QrCodeView';
 import { InstallModal } from '../components/InstallPrompt';
 import { ThemeModal } from '../components/ThemeModal';
+import { openPrintableReceipt } from '../lib/receipt';
 
 type ResTab = 'home' | 'gate' | 'help' | 'community' | 'dues' | 'profile';
 
@@ -75,6 +76,10 @@ export const ResidentApp: React.FC = () => {
     addBooking,
     cancelBooking,
     submitBillPaymentProof,
+    markParcelCollected,
+    reportWrongParking,
+    resolveParkingAlert,
+    updateChildExitPolicy,
     triggerSOS,
     addVehicleToCurrentUser,
     addFamilyMemberToCurrentUser,
@@ -85,8 +90,10 @@ export const ResidentApp: React.FC = () => {
   const myFlat = user.flatNumber || 'A-402';
 
   const [tab, setTab] = useState<ResTab>('home');
-  const [commSection, setCommSection] = useState<'notices' | 'polls' | 'complaints' | 'amenities'>('notices');
+  const [commSection, setCommSection] = useState<'notices' | 'polls' | 'complaints' | 'amenities' | 'directory'>('notices');
   const [gateFilter, setGateFilter] = useState<'all' | 'pre_approved' | 'pending' | 'checked_in' | 'checked_out'>('all');
+  const [parkPlate, setParkPlate] = useState('');
+  const [parkLoc, setParkLoc] = useState('');
 
   // Modals
   const [preApproveType, setPreApproveType] = useState<VisitorType | null>(null);
@@ -143,6 +150,16 @@ export const ResidentApp: React.FC = () => {
   const myBills = useMemo(
     () => state.bills.filter((b) => b.flatNumber === myFlat),
     [state.bills, myFlat]
+  );
+
+  const myParcels = useMemo(
+    () => state.parcels.filter((p) => p.flatNumber === myFlat && p.status === 'at_gate'),
+    [state.parcels, myFlat]
+  );
+
+  const myParkingAlerts = useMemo(
+    () => state.parkingAlerts.filter((a) => a.flatNumber === myFlat && a.status === 'open'),
+    [state.parkingAlerts, myFlat]
   );
 
   const duesCount = myBills.filter((b) => b.status === 'due' || b.status === 'rejected').length;
@@ -349,6 +366,65 @@ export const ResidentApp: React.FC = () => {
                 </div>
               </div>
             ))}
+
+            {/* Wrong Parking Alert for MY Flat */}
+            {myParkingAlerts.map((a) => (
+              <div
+                key={a.id}
+                className="flex items-center justify-between gap-3 rounded-2xl border-2 border-rose-400 bg-rose-50 p-4 shadow-soft"
+              >
+                <div>
+                  <p className="text-xs font-extrabold uppercase text-rose-700">Wrong Parking Alert</p>
+                  <p className="text-sm font-bold text-slate-900">
+                    Vehicle <span className="font-mono">{a.vehicleNumber}</span>
+                  </p>
+                  <p className="text-xs text-slate-600">{a.locationNote}</p>
+                </div>
+                <button
+                  onClick={() => resolveParkingAlert(a.id)}
+                  className="shrink-0 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white"
+                >
+                  Moved ✓
+                </button>
+              </div>
+            ))}
+
+            {/* Parcels Waiting at Gate for MY Flat */}
+            {myParcels.length > 0 && (
+              <section className="space-y-2">
+                <h2 className="px-1 text-sm font-bold text-slate-800">Parcels at Main Gate ({myParcels.length})</h2>
+                {myParcels.map((p) => (
+                  <div
+                    key={p.id}
+                    className="flex items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/70 p-4 shadow-soft"
+                  >
+                    <div className="flex items-center gap-3">
+                      {p.photoDataUrl ? (
+                        <img src={p.photoDataUrl} alt={p.company} className="h-12 w-12 rounded-xl object-cover" />
+                      ) : (
+                        <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-amber-200 text-amber-800">
+                          <Package className="h-6 w-6" />
+                        </div>
+                      )}
+                      <div>
+                        <p className="text-sm font-extrabold text-slate-900">
+                          {p.company} • {p.count} parcel(s)
+                        </p>
+                        <p className="text-xs text-slate-600">
+                          {p.note || 'Left at Gate'} • {formatRelativeTime(p.createdAt)}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => markParcelCollected(p.id)}
+                      className="shrink-0 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white"
+                    >
+                      Collected
+                    </button>
+                  </div>
+                ))}
+              </section>
+            )}
 
             {/* Quick Pre-Approve Grid */}
             <section className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-soft">
@@ -661,20 +737,21 @@ export const ResidentApp: React.FC = () => {
           <div className="space-y-4">
             <h2 className="text-lg font-extrabold text-slate-900">Community</h2>
 
-            <div className="grid grid-cols-4 gap-1 rounded-2xl bg-slate-200/70 p-1">
+            <div className="grid grid-cols-5 gap-1 rounded-2xl bg-slate-200/70 p-1">
               {(
                 [
                   { id: 'notices', label: 'Notices' },
                   { id: 'polls', label: 'Polls' },
-                  { id: 'complaints', label: 'Helpdesk' },
-                  { id: 'amenities', label: 'Book' }
+                  { id: 'complaints', label: 'Help' },
+                  { id: 'amenities', label: 'Book' },
+                  { id: 'directory', label: 'More' }
                 ] as const
               ).map((item) => (
                 <button
                   key={item.id}
                   onClick={() => setCommSection(item.id)}
                   className={cn(
-                    'rounded-xl py-2 text-xs font-bold transition',
+                    'rounded-xl py-2 text-[11px] font-bold transition',
                     commSection === item.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
                   )}
                 >
@@ -802,6 +879,71 @@ export const ResidentApp: React.FC = () => {
               </div>
             )}
 
+            {commSection === 'directory' && (
+              <div className="space-y-4">
+                {/* Report Wrong Parking */}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!parkPlate.trim()) return;
+                    reportWrongParking(parkPlate, parkLoc || 'Blocking parking slot');
+                    setParkPlate('');
+                    setParkLoc('');
+                  }}
+                  className="rounded-2xl border border-rose-200 bg-white p-4 shadow-soft"
+                >
+                  <div className="mb-2 flex items-center gap-2">
+                    <Car className="h-4 w-4 text-rose-600" />
+                    <h3 className="text-sm font-bold text-slate-900">Wrong Parking Alert</h3>
+                  </div>
+                  <p className="mb-2.5 text-[11px] text-slate-500">
+                    Alerts the owner&apos;s flat privately without showing their phone number.
+                  </p>
+                  <div className="space-y-2">
+                    <input
+                      required
+                      value={parkPlate}
+                      onChange={(e) => setParkPlate(e.target.value)}
+                      placeholder="Vehicle No. (e.g. MH 02 MJ 4821)"
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs"
+                    />
+                    <input
+                      value={parkLoc}
+                      onChange={(e) => setParkLoc(e.target.value)}
+                      placeholder="Where? (e.g. Blocking slot A-402)"
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                    />
+                    <button className="w-full rounded-xl bg-rose-600 py-2.5 text-xs font-bold text-white">
+                      Send Wrong Parking Alert
+                    </button>
+                  </div>
+                </form>
+
+                {/* Emergency & Vendor Directory */}
+                <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-soft">
+                  <h3 className="mb-3 text-sm font-bold text-slate-900">Emergency &amp; Vendor Directory</h3>
+                  <div className="space-y-2">
+                    {state.vendors.map((vnd) => (
+                      <div key={vnd.id} className="flex items-center justify-between rounded-xl bg-slate-50 px-3.5 py-2.5">
+                        <div>
+                          <p className="text-xs font-bold text-slate-900">{vnd.name}</p>
+                          <p className="text-[11px] text-slate-500">
+                            {vnd.category} • {vnd.note || vnd.phone}
+                          </p>
+                        </div>
+                        <a
+                          href={`tel:${vnd.phone}`}
+                          className="inline-flex items-center gap-1 rounded-xl bg-brand-700 px-3 py-1.5 text-xs font-bold text-white"
+                        >
+                          <Phone className="h-3.5 w-3.5" /> Call
+                        </a>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
             {commSection === 'amenities' && (
               <div className="space-y-3">
                 <button
@@ -892,9 +1034,24 @@ export const ResidentApp: React.FC = () => {
                 )}
 
                 {bill.status === 'paid' && (
-                  <div className="mt-3 flex items-center gap-2 rounded-xl bg-emerald-50 p-3 text-xs font-semibold text-emerald-800">
-                    <Receipt className="h-4 w-4" />
-                    Paid • UTR: {bill.utrNumber || 'Verified'} • by {bill.verifiedBy || 'Admin'}
+                  <div className="mt-3 space-y-2">
+                    <div className="flex items-center gap-2 rounded-xl bg-emerald-50 p-3 text-xs font-semibold text-emerald-800">
+                      <Receipt className="h-4 w-4" />
+                      Paid • UTR: {bill.utrNumber || 'Verified'} • by {bill.verifiedBy || 'Admin'}
+                    </div>
+                    <button
+                      onClick={() =>
+                        openPrintableReceipt({
+                          bill,
+                          societyName: state.settings.societyName,
+                          residentName: user.name
+                        })
+                      }
+                      className="flex w-full items-center justify-center gap-2 rounded-xl border border-brand-200 bg-brand-50 py-2.5 text-xs font-bold text-brand-800 hover:bg-brand-100"
+                    >
+                      <Download className="h-4 w-4" />
+                      Download PDF Receipt
+                    </button>
                   </div>
                 )}
 
@@ -971,6 +1128,37 @@ export const ResidentApp: React.FC = () => {
                       </p>
                     </div>
                   )}
+                  <div className="mt-2.5 rounded-xl bg-slate-50 px-3 py-2.5 text-xs">
+                    <p className="mb-1.5 text-[10px] font-semibold uppercase text-slate-400">
+                      Child Exit Permission (Main Gate)
+                    </p>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          { id: 'ask', label: 'Ask First' },
+                          { id: 'allowed', label: 'Allowed' },
+                          { id: 'blocked', label: 'No Alone' }
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          onClick={() => updateChildExitPolicy(myFlat, opt.id)}
+                          className={cn(
+                            'rounded-lg py-1.5 text-[11px] font-bold transition',
+                            (myFlatInfo.childExitPolicy || 'ask') === opt.id
+                              ? opt.id === 'allowed'
+                                ? 'bg-emerald-600 text-white'
+                                : opt.id === 'blocked'
+                                ? 'bg-rose-600 text-white'
+                                : 'bg-amber-500 text-white'
+                              : 'bg-white text-slate-600 ring-1 ring-slate-200'
+                          )}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                   {myFlatInfo.medicalEmergencyNote && (
                     <div className="mt-2.5 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-800">
                       <strong>Medical / Emergency Note:</strong> {myFlatInfo.medicalEmergencyNote}

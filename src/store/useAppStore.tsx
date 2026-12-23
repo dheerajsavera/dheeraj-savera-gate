@@ -5,6 +5,7 @@ import type {
   AdminProfile,
   AmenityBooking,
   AppState,
+  ChildExitPolicy,
   Complaint,
   ComplaintStatus,
   DailyHelp,
@@ -12,12 +13,16 @@ import type {
   GuardProfile,
   MaintenanceBill,
   Notice,
+  ParcelEntry,
+  ParkingAlert,
   PastResidentRecord,
   Poll,
   SOSAlert,
+  SocietyExpense,
   SocietySettings,
   UserProfile,
   UserRole,
+  VendorContact,
   VisitorEntry,
   VisitorStatus
 } from '../types';
@@ -33,7 +38,7 @@ import {
 import { APP_CONFIG } from '../config/app';
 import { collection, deleteDoc, doc, onSnapshot, query, setDoc, updateDoc, where } from 'firebase/firestore';
 
-const STORAGE_KEY = 'dheeraj_savera_state_v5';
+const STORAGE_KEY = 'dheeraj_savera_state_v6';
 const CHANNEL_NAME = 'dheeraj_savera_realtime_sync';
 const SOCIETY_PATH = `societies/${APP_CONFIG.societyId}`;
 
@@ -111,10 +116,23 @@ interface StoreContextValue {
   // Bookings
   addBooking: (data: Omit<AmenityBooking, 'id' | 'status' | 'createdAt'>) => void;
   cancelBooking: (id: string) => void;
-  // Bills (Zero-fee UPI mode)
+  // Bills (Zero-fee UPI mode) & Accounting
   createBillForAllFlats: (monthLabel: string, amount: number, dueDate: string) => void;
   submitBillPaymentProof: (billId: string, utrNumber: string, receiptDataUrl?: string) => void;
   verifyBillPayment: (billId: string, approve: boolean, rejectReason?: string) => void;
+  addExpense: (data: Omit<SocietyExpense, 'id' | 'createdAt'>) => void;
+  deleteExpense: (id: string) => void;
+  // Parcels ("Leave at Gate")
+  logParcel: (data: Omit<ParcelEntry, 'id' | 'status' | 'createdAt'>) => void;
+  markParcelCollected: (id: string) => void;
+  // Emergency & Vendor Directory
+  addVendor: (data: Omit<VendorContact, 'id'>) => void;
+  deleteVendor: (id: string) => void;
+  // Wrong Parking Alerts (privacy-safe plate lookup)
+  reportWrongParking: (vehicleNumber: string, locationNote: string, photoDataUrl?: string) => ParkingAlert;
+  resolveParkingAlert: (id: string) => void;
+  // Child Exit Permission
+  updateChildExitPolicy: (flatNumber: string, policy: ChildExitPolicy) => void;
   // SOS
   triggerSOS: (type: SOSAlert['type'], message: string) => void;
   updateSOSStatus: (id: string, status: SOSAlert['status']) => void;
@@ -154,6 +172,10 @@ function loadState(): AppState {
       guards: parsed.guards || INITIAL_STATE.guards,
       admins: parsed.admins || INITIAL_STATE.admins,
       accessRequests: parsed.accessRequests || [],
+      expenses: parsed.expenses || INITIAL_STATE.expenses,
+      parcels: parsed.parcels || INITIAL_STATE.parcels,
+      vendors: parsed.vendors || INITIAL_STATE.vendors,
+      parkingAlerts: parsed.parkingAlerts || [],
       flats: (parsed.flats || INITIAL_STATE.flats).map((f) => ({
         ...f,
         memberEmails:
@@ -272,7 +294,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       colName: string,
       key: keyof Pick<
         AppState,
-        'visitors' | 'dailyHelp' | 'notices' | 'polls' | 'complaints' | 'bookings' | 'bills' | 'sosAlerts'
+        'visitors' | 'dailyHelp' | 'notices' | 'polls' | 'complaints' | 'bookings' | 'bills' | 'expenses' | 'parcels' | 'vendors' | 'parkingAlerts' | 'sosAlerts'
       >,
       sortByCreated = false
     ) => {
@@ -316,6 +338,10 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       bindCollection<Complaint>('complaints', 'complaints', true),
       bindCollection<AmenityBooking>('bookings', 'bookings', true),
       bindCollection<MaintenanceBill>('bills', 'bills'),
+      bindCollection<SocietyExpense>('expenses', 'expenses', true),
+      bindCollection<ParcelEntry>('parcels', 'parcels', true),
+      bindCollection<VendorContact>('vendors', 'vendors'),
+      bindCollection<ParkingAlert>('parkingAlerts', 'parkingAlerts', true),
       bindCollection<SOSAlert>('sosAlerts', 'sosAlerts', true),
       onSnapshot(
         flatsSource,
@@ -1001,6 +1027,127 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [commit, showToast]
   );
 
+  const addExpense = useCallback(
+    (data: Omit<SocietyExpense, 'id' | 'createdAt'>) => {
+      const exp: SocietyExpense = { ...data, id: generateId('exp'), createdAt: Date.now() };
+      commit((prev) => ({ ...prev, expenses: [exp, ...prev.expenses] }));
+      syncDocToFirestore('expenses', exp.id, exp);
+      showToast('Expense recorded', 'success');
+    },
+    [commit, showToast]
+  );
+
+  const deleteExpense = useCallback(
+    (id: string) => {
+      commit((prev) => ({ ...prev, expenses: prev.expenses.filter((e) => e.id !== id) }));
+      deleteDocFromFirestore('expenses', id);
+      showToast('Expense removed', 'info');
+    },
+    [commit, showToast]
+  );
+
+  const logParcel = useCallback(
+    (data: Omit<ParcelEntry, 'id' | 'status' | 'createdAt'>) => {
+      const parcel: ParcelEntry = { ...data, id: generateId('prc'), status: 'at_gate', createdAt: Date.now() };
+      commit((prev) => ({ ...prev, parcels: [parcel, ...prev.parcels] }));
+      syncDocToFirestore('parcels', parcel.id, parcel);
+      playAlertSound('success');
+      showToast(`Parcel logged for Flat ${parcel.flatNumber}`, 'success');
+    },
+    [commit, showToast]
+  );
+
+  const markParcelCollected = useCallback(
+    (id: string) => {
+      const collectedAt = Date.now();
+      commit((prev) => ({
+        ...prev,
+        parcels: prev.parcels.map((p) => (p.id === id ? { ...p, status: 'collected', collectedAt } : p))
+      }));
+      syncDocToFirestore('parcels', id, { status: 'collected', collectedAt });
+      showToast('Parcel marked collected ✓', 'success');
+    },
+    [commit, showToast]
+  );
+
+  const addVendor = useCallback(
+    (data: Omit<VendorContact, 'id'>) => {
+      const vendor: VendorContact = { ...data, id: generateId('vnd') };
+      commit((prev) => ({ ...prev, vendors: [...prev.vendors, vendor] }));
+      syncDocToFirestore('vendors', vendor.id, vendor);
+      showToast(`${vendor.name} added to directory`, 'success');
+    },
+    [commit, showToast]
+  );
+
+  const deleteVendor = useCallback(
+    (id: string) => {
+      commit((prev) => ({ ...prev, vendors: prev.vendors.filter((v) => v.id !== id) }));
+      deleteDocFromFirestore('vendors', id);
+      showToast('Contact removed', 'info');
+    },
+    [commit, showToast]
+  );
+
+  const reportWrongParking = useCallback(
+    (vehicleNumber: string, locationNote: string, photoDataUrl?: string): ParkingAlert => {
+      const cleanPlate = vehicleNumber.replace(/\s+/g, '').toUpperCase();
+      // Privacy-safe flat match (exposes ONLY flat number, NEVER phone number!)
+      const matched = state.flats.find((f) =>
+        f.vehicles.some((v) => v.replace(/\s+/g, '').toUpperCase().includes(cleanPlate) || cleanPlate.includes(v.replace(/\s+/g, '').toUpperCase()))
+      );
+      const alert: ParkingAlert = {
+        id: generateId('prk'),
+        vehicleNumber: vehicleNumber.trim().toUpperCase(),
+        flatNumber: matched?.flatNumber,
+        locationNote: locationNote.trim() || 'Wrong parking reported',
+        photoDataUrl,
+        reportedBy: state.currentUser?.name || 'Resident',
+        status: 'open',
+        createdAt: Date.now()
+      };
+      commit((prev) => ({ ...prev, parkingAlerts: [alert, ...prev.parkingAlerts] }));
+      syncDocToFirestore('parkingAlerts', alert.id, alert);
+      playAlertSound('sos');
+      showToast(
+        matched ? `Alert sent to Flat ${matched.flatNumber} (phone kept private)` : 'Alert posted to Security & Admin',
+        'alert'
+      );
+      return alert;
+    },
+    [state.flats, state.currentUser, commit, showToast]
+  );
+
+  const resolveParkingAlert = useCallback(
+    (id: string) => {
+      const resolvedAt = Date.now();
+      commit((prev) => ({
+        ...prev,
+        parkingAlerts: prev.parkingAlerts.map((a) => (a.id === id ? { ...a, status: 'resolved', resolvedAt } : a))
+      }));
+      syncDocToFirestore('parkingAlerts', id, { status: 'resolved', resolvedAt });
+      showToast('Parking issue marked resolved', 'success');
+    },
+    [commit, showToast]
+  );
+
+  const updateChildExitPolicy = useCallback(
+    (flatNumber: string, policy: ChildExitPolicy) => {
+      let updated: FlatDirectoryItem | undefined;
+      commit((prev) => ({
+        ...prev,
+        flats: prev.flats.map((f) => {
+          if (f.flatNumber !== flatNumber) return f;
+          updated = { ...f, childExitPolicy: policy };
+          return updated;
+        })
+      }));
+      if (updated) syncDocToFirestore('flats', flatNumber, updated);
+      showToast(`Child exit permission updated: ${policy.toUpperCase()}`, 'success');
+    },
+    [commit, showToast]
+  );
+
   const triggerSOS = useCallback(
     (type: SOSAlert['type'], message: string) => {
       const user = state.currentUser;
@@ -1364,6 +1511,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         ...state.flats.map((f) => syncDocToFirestore('flats', f.flatNumber, f)),
         ...state.guards.map((g) => syncDocToFirestore('guards', g.id, g)),
         ...state.admins.map((a) => syncDocToFirestore('admins', a.email.toLowerCase(), a)),
+        ...state.vendors.map((v) => syncDocToFirestore('vendors', v.id, v)),
         syncDocToFirestore('meta', 'settings', state.settings)
       ]);
       showToast(`Synced ${state.flats.length} flats, ${state.guards.length} guards & ${state.admins.length} admins!`, 'success');
@@ -1479,6 +1627,15 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         createBillForAllFlats,
         submitBillPaymentProof,
         verifyBillPayment,
+        addExpense,
+        deleteExpense,
+        logParcel,
+        markParcelCollected,
+        addVendor,
+        deleteVendor,
+        reportWrongParking,
+        resolveParkingAlert,
+        updateChildExitPolicy,
         triggerSOS,
         updateSOSStatus,
         addFlat,

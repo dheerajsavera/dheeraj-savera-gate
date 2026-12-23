@@ -409,5 +409,55 @@ export const INITIAL_STATE: AppState = {
       paidAt: now - 3 * hr
     }
   ],
+  expenses: [
+    {
+      id: 'exp_1',
+      title: 'Security Guard Agency (Nov)',
+      category: 'Security Salary',
+      amount: 42000,
+      date: '2026-12-02',
+      addedBy: 'Main Admin',
+      createdAt: now - 18 * day
+    },
+    {
+      id: 'exp_2',
+      title: 'Common Area Electricity Bill',
+      category: 'Electricity',
+      amount: 18500,
+      date: '2026-12-08',
+      addedBy: 'Main Admin',
+      createdAt: now - 12 * day
+    },
+    {
+      id: 'exp_3',
+      title: 'Tower B & D Lift Quarterly AMC',
+      category: 'Lift AMC',
+      amount: 12000,
+      date: '2026-12-14',
+      addedBy: 'Main Admin',
+      createdAt: now - 6 * day
+    }
+  ],
+  parcels: [
+    {
+      id: 'prc_1',
+      flatNumber: 'A-402',
+      company: 'Amazon',
+      count: 2,
+      note: 'Left at Main Gate shelf #3',
+      loggedByGuard: 'Ramesh Kumar',
+      status: 'at_gate',
+      createdAt: now - 40 * min
+    }
+  ],
+  vendors: [
+    { id: 'vnd_1', name: 'Police / Ambulance / Fire', category: 'Emergency', phone: '112', note: '24x7 National Helpline' },
+    { id: 'vnd_2', name: 'Main Gate Security Desk', category: 'Security', phone: '+91 98200 00112', note: '24x7 Intercom' },
+    { id: 'vnd_3', name: 'Shankar Plumbing Works', category: 'Plumber', phone: '+91 98204 55110', note: '9 AM – 8 PM' },
+    { id: 'vnd_4', name: 'Deepak Electricals', category: 'Electrician', phone: '+91 98204 66220', note: '9 AM – 9 PM' },
+    { id: 'vnd_5', name: 'Apex Lift Service (AMC)', category: 'Lift', phone: '+91 98200 77889', note: '24x7 Lift Emergency' },
+    { id: 'vnd_6', name: 'Nearest Multispeciality Hospital', category: 'Hospital', phone: '+91 22 2600 1234', note: 'Emergency Ward' }
+  ],
+  parkingAlerts: [],
   sosAlerts: []
 };

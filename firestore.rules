@@ -118,6 +118,29 @@ service cloud.firestore {
         allow read, create, update: if isVerifiedUser();
         allow delete: if isAdmin(societyId);
       }
+
+      // Parcels ("Leave at Gate")
+      match /parcels/{parcelId} {
+        allow read, create, update: if isVerifiedUser();
+        allow delete: if isAdmin(societyId);
+      }
+
+      // Emergency & Vendor directory
+      match /vendors/{vendorId} {
+        allow read: if isVerifiedUser();
+        allow write: if isAdmin(societyId);
+      }
+
+      // Wrong parking alerts
+      match /parkingAlerts/{alertId} {
+        allow read, create, update: if isVerifiedUser();
+        allow delete: if isAdmin(societyId);
+      }
+
+      // Society accounting expenses (Admin only)
+      match /expenses/{expId} {
+        allow read, write: if isAdmin(societyId);
+      }
     }
   }
 }

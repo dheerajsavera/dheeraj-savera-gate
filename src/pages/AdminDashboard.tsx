@@ -11,7 +11,9 @@ import {
   Megaphone,
   MessageSquare,
   Palette,
+  PhoneCall,
   Plus,
+  Receipt,
   RefreshCw,
   Settings,
   Shield,
@@ -24,11 +26,12 @@ import {
 import { useAppStore } from '../store/useAppStore';
 import { cn, exportToCsv, formatCurrency, formatRelativeTime, formatTime } from '../lib/utils';
 import { downloadFlatsSampleTemplate, exportFlatsToExcel, parseFlatsSpreadsheet } from '../lib/excel';
-import type { ComplaintStatus, FlatDirectoryItem, HelpRole, NoticePriority } from '../types';
+import { openPrintableReceipt } from '../lib/receipt';
+import type { ComplaintStatus, FlatDirectoryItem, HelpRole, NoticePriority, SocietyExpense, VendorContact } from '../types';
 import { isFirebaseConfigured } from '../lib/firebase';
 import { ThemeModal } from '../components/ThemeModal';
 
-type AdminTab = 'overview' | 'residents' | 'guards' | 'admins' | 'notices' | 'complaints' | 'billing' | 'staff' | 'settings';
+type AdminTab = 'overview' | 'residents' | 'guards' | 'admins' | 'notices' | 'complaints' | 'billing' | 'vendors' | 'staff' | 'settings';
 
 export const AdminDashboard: React.FC = () => {
   const {
@@ -40,6 +43,10 @@ export const AdminDashboard: React.FC = () => {
     updateComplaint,
     createBillForAllFlats,
     verifyBillPayment,
+    addExpense,
+    deleteExpense,
+    addVendor,
+    deleteVendor,
     addFlat,
     updateFlat,
     bulkImportFlats,
@@ -72,6 +79,19 @@ export const AdminDashboard: React.FC = () => {
   // Poll form
   const [pollQ, setPollQ] = useState('');
   const [pollOpts, setPollOpts] = useState('Yes\nNo');
+
+  // Billing sub-tabs & expense form
+  const [billSection, setBillSection] = useState<'bills' | 'defaulters' | 'ledger'>('bills');
+  const [expTitle, setExpTitle] = useState('');
+  const [expCat, setExpCat] = useState<SocietyExpense['category']>('Security Salary');
+  const [expAmt, setExpAmt] = useState('');
+  const [expDate, setExpDate] = useState(() => new Date().toISOString().slice(0, 10));
+
+  // Vendor form
+  const [vndName, setVndName] = useState('');
+  const [vndCat, setVndCat] = useState<VendorContact['category']>('Plumber');
+  const [vndPhone, setVndPhone] = useState('');
+  const [vndNote, setVndNote] = useState('');
 
   // Billing form
   const [billMonth, setBillMonth] = useState('January 2027');
@@ -158,7 +178,8 @@ export const AdminDashboard: React.FC = () => {
     { id: 'admins', label: 'Admins', icon: ShieldCheck, badge: state.admins.length },
     { id: 'notices', label: 'Notices & Polls', icon: Megaphone },
     { id: 'complaints', label: 'Helpdesk', icon: MessageSquare, badge: kpis.openTickets },
-    { id: 'billing', label: 'Zero-Fee Billing', icon: IndianRupee, badge: kpis.pendingProofs },
+    { id: 'billing', label: 'Billing & Ledger', icon: IndianRupee, badge: kpis.pendingProofs },
+    { id: 'vendors', label: 'Directory', icon: PhoneCall },
     { id: 'staff', label: 'Daily Help', icon: Users },
     { id: 'settings', label: 'Settings', icon: Settings }
   ];
@@ -1219,101 +1240,340 @@ export const AdminDashboard: React.FC = () => {
           </div>
         )}
 
-        {/* ZERO-FEE BILLING */}
-        {tab === 'billing' && (
-          <div className="space-y-6">
-            <div>
-              <h1 className="text-2xl font-extrabold text-slate-900">Zero-Fee UPI Billing</h1>
-              <p className="text-sm text-slate-500">Verify direct UPI transfers — 0% payment gateway commissions.</p>
-            </div>
+        {/* ZERO-FEE BILLING, DEFAULTER LIST & ACCOUNTING LEDGER */}
+        {tab === 'billing' && (() => {
+          const totalIncome = state.bills.filter((b) => b.status === 'paid').reduce((s, b) => s + b.amount, 0);
+          const totalExpenses = state.expenses.reduce((s, e) => s + e.amount, 0);
+          const netBalance = totalIncome - totalExpenses;
+          const unpaidBills = state.bills.filter((b) => b.status === 'due' || b.status === 'rejected');
 
+          return (
+            <div className="space-y-5">
+              <div>
+                <h1 className="text-2xl font-extrabold text-slate-900">Billing, Defaulters &amp; Accounting</h1>
+                <p className="text-sm text-slate-500">Zero-fee UPI verification, PDF receipts, unpaid defaulters &amp; society ledger.</p>
+              </div>
+
+              {/* Sub-tab Strip */}
+              <div className="flex gap-1.5 rounded-2xl bg-slate-200/70 p-1 sm:w-fit">
+                {(
+                  [
+                    { id: 'bills', label: `Bills & Receipts (${state.bills.length})` },
+                    { id: 'defaulters', label: `Defaulters (${unpaidBills.length})` },
+                    { id: 'ledger', label: 'Income & Expenses' }
+                  ] as const
+                ).map((s) => (
+                  <button
+                    key={s.id}
+                    onClick={() => setBillSection(s.id)}
+                    className={cn(
+                      'rounded-xl px-4 py-2 text-xs font-bold transition',
+                      billSection === s.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+                    )}
+                  >
+                    {s.label}
+                  </button>
+                ))}
+              </div>
+
+              {billSection === 'bills' && (
+                <>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      createBillForAllFlats(billMonth, Number(billAmount) || 3500, billDue);
+                    }}
+                    className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-soft sm:grid-cols-4"
+                  >
+                    <input
+                      required
+                      value={billMonth}
+                      onChange={(e) => setBillMonth(e.target.value)}
+                      placeholder="Month label"
+                      className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                    />
+                    <input
+                      required
+                      type="number"
+                      value={billAmount}
+                      onChange={(e) => setBillAmount(e.target.value)}
+                      placeholder="Amount (INR)"
+                      className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                    />
+                    <input
+                      type="date"
+                      value={billDue}
+                      onChange={(e) => setBillDue(e.target.value)}
+                      className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                    />
+                    <button className="rounded-xl bg-sky-700 px-4 py-2 text-xs font-bold text-white">
+                      Generate for All Flats
+                    </button>
+                  </form>
+
+                  <div className="space-y-3">
+                    {state.bills.map((b) => (
+                      <div key={b.id} className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-soft">
+                        <div>
+                          <p className="text-sm font-extrabold text-slate-900">
+                            Flat {b.flatNumber} — {b.monthLabel} ({formatCurrency(b.amount)})
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            Due: {b.dueDate}
+                            {b.utrNumber ? ` • UTR: ${b.utrNumber}` : ''}
+                          </p>
+                          {b.receiptDataUrl && (
+                            <a
+                              href={b.receiptDataUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="mt-1 inline-block text-xs font-bold text-sky-700 hover:underline"
+                            >
+                              View Uploaded Screenshot →
+                            </a>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          {b.status === 'verification_pending' ? (
+                            <>
+                              <button
+                                onClick={() => verifyBillPayment(b.id, false)}
+                                className="inline-flex items-center gap-1 rounded-xl bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700"
+                              >
+                                <XCircle className="h-4 w-4" /> Reject
+                              </button>
+                              <button
+                                onClick={() => verifyBillPayment(b.id, true)}
+                                className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white"
+                              >
+                                <CheckCircle2 className="h-4 w-4" /> Verify Paid
+                              </button>
+                            </>
+                          ) : b.status === 'paid' ? (
+                            <button
+                              onClick={() =>
+                                openPrintableReceipt({
+                                  bill: b,
+                                  societyName: state.settings.societyName,
+                                  residentName: state.flats.find((f) => f.flatNumber === b.flatNumber)?.ownerName
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded-xl bg-brand-50 px-3 py-2 text-xs font-bold text-brand-800 hover:bg-brand-100"
+                            >
+                              <Receipt className="h-3.5 w-3.5" /> PDF Receipt
+                            </button>
+                          ) : (
+                            <span
+                              className={cn(
+                                'rounded-full px-3 py-1 text-[11px] font-bold uppercase',
+                                b.status === 'rejected' ? 'bg-rose-100 text-rose-800' : 'bg-slate-100 text-slate-700'
+                              )}
+                            >
+                              {b.status}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+
+              {billSection === 'defaulters' && (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-rose-200 bg-rose-50 p-4">
+                    <div>
+                      <p className="text-xs font-bold uppercase text-rose-700">Total Pending Dues</p>
+                      <p className="text-2xl font-extrabold text-rose-900">
+                        {formatCurrency(unpaidBills.reduce((s, b) => s + b.amount, 0))}
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => {
+                        const msg = `${state.settings.societyName} Maintenance Reminder\nPending flats:\n${unpaidBills
+                          .map((b) => `- Flat ${b.flatNumber}: ${formatCurrency(b.amount)} (${b.monthLabel})`)
+                          .join('\n')}\nPay via UPI: ${state.settings.upiId}`;
+                        navigator.clipboard?.writeText(msg).catch(() => {});
+                        showToast('Defaulter reminder copied for WhatsApp!', 'success');
+                      }}
+                      className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white"
+                    >
+                      Copy WhatsApp Reminder
+                    </button>
+                  </div>
+                  {unpaidBills.map((b) => {
+                    const flat = state.flats.find((f) => f.flatNumber === b.flatNumber);
+                    return (
+                      <div key={b.id} className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-soft">
+                        <div>
+                          <p className="text-sm font-extrabold text-slate-900">
+                            Flat {b.flatNumber} — {flat?.ownerName || 'Resident'}
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            {b.monthLabel} • Due {b.dueDate} • {flat?.phone || '—'}
+                          </p>
+                        </div>
+                        <span className="rounded-xl bg-rose-100 px-3 py-1.5 text-sm font-extrabold text-rose-800">
+                          {formatCurrency(b.amount)}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {billSection === 'ledger' && (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-3 gap-3">
+                    <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
+                      <p className="text-[11px] font-bold uppercase text-emerald-700">Income (Paid)</p>
+                      <p className="mt-1 text-xl font-extrabold text-emerald-900">{formatCurrency(totalIncome)}</p>
+                    </div>
+                    <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4">
+                      <p className="text-[11px] font-bold uppercase text-rose-700">Expenses</p>
+                      <p className="mt-1 text-xl font-extrabold text-rose-900">{formatCurrency(totalExpenses)}</p>
+                    </div>
+                    <div className="rounded-2xl border border-sky-200 bg-sky-50 p-4">
+                      <p className="text-[11px] font-bold uppercase text-sky-700">Net Balance</p>
+                      <p className="mt-1 text-xl font-extrabold text-sky-900">{formatCurrency(netBalance)}</p>
+                    </div>
+                  </div>
+
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!expTitle.trim() || !expAmt) return;
+                      addExpense({
+                        title: expTitle.trim(),
+                        category: expCat,
+                        amount: Number(expAmt) || 0,
+                        date: expDate,
+                        addedBy: state.currentUser?.name || 'Admin'
+                      });
+                      setExpTitle('');
+                      setExpAmt('');
+                    }}
+                    className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-soft sm:grid-cols-5"
+                  >
+                    <input
+                      required
+                      value={expTitle}
+                      onChange={(e) => setExpTitle(e.target.value)}
+                      placeholder="Expense (e.g. Watchman Salary)"
+                      className="rounded-xl border border-slate-200 px-3 py-2 text-xs sm:col-span-2"
+                    />
+                    <select
+                      value={expCat}
+                      onChange={(e) => setExpCat(e.target.value as SocietyExpense['category'])}
+                      className="rounded-xl border border-slate-200 bg-white px-2 py-2 text-xs"
+                    >
+                      {(['Security Salary', 'Electricity', 'Lift AMC', 'Water', 'Repairs', 'Housekeeping', 'Event', 'Other'] as const).map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
+                    <input
+                      required
+                      type="number"
+                      value={expAmt}
+                      onChange={(e) => setExpAmt(e.target.value)}
+                      placeholder="Amount ₹"
+                      className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                    />
+                    <button className="rounded-xl bg-slate-900 py-2 text-xs font-bold text-white">+ Add Expense</button>
+                  </form>
+
+                  <div className="space-y-2">
+                    {state.expenses.map((exp) => (
+                      <div key={exp.id} className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-soft">
+                        <div>
+                          <p className="text-sm font-bold text-slate-900">{exp.title}</p>
+                          <p className="text-xs text-slate-500">
+                            {exp.category} • {exp.date}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <span className="text-sm font-extrabold text-rose-700">- {formatCurrency(exp.amount)}</span>
+                          <button onClick={() => deleteExpense(exp.id)} className="text-slate-400 hover:text-rose-600">
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
+        {/* EMERGENCY & VENDOR DIRECTORY */}
+        {tab === 'vendors' && (
+          <div className="space-y-5">
+            <div>
+              <h1 className="text-2xl font-extrabold text-slate-900">Emergency &amp; Vendor Directory</h1>
+              <p className="text-sm text-slate-500">Visible to all Dheeraj Savera residents &amp; security guards with 1-tap call.</p>
+            </div>
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                createBillForAllFlats(billMonth, Number(billAmount) || 3500, billDue);
+                if (!vndName.trim() || !vndPhone.trim()) return;
+                addVendor({
+                  name: vndName.trim(),
+                  category: vndCat,
+                  phone: vndPhone.trim(),
+                  note: vndNote.trim() || undefined
+                });
+                setVndName('');
+                setVndPhone('');
+                setVndNote('');
               }}
-              className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-soft sm:grid-cols-4"
+              className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-soft sm:grid-cols-5"
             >
               <input
                 required
-                value={billMonth}
-                onChange={(e) => setBillMonth(e.target.value)}
-                placeholder="Month label"
+                value={vndName}
+                onChange={(e) => setVndName(e.target.value)}
+                placeholder="Name / Service"
                 className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
               />
+              <select
+                value={vndCat}
+                onChange={(e) => setVndCat(e.target.value as VendorContact['category'])}
+                className="rounded-xl border border-slate-200 bg-white px-2 py-2 text-xs"
+              >
+                {(['Emergency', 'Plumber', 'Electrician', 'Lift', 'Security', 'Housekeeping', 'Committee', 'Hospital'] as const).map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
               <input
                 required
-                type="number"
-                value={billAmount}
-                onChange={(e) => setBillAmount(e.target.value)}
-                placeholder="Amount (INR)"
+                value={vndPhone}
+                onChange={(e) => setVndPhone(e.target.value)}
+                placeholder="Phone"
                 className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
               />
               <input
-                type="date"
-                value={billDue}
-                onChange={(e) => setBillDue(e.target.value)}
+                value={vndNote}
+                onChange={(e) => setVndNote(e.target.value)}
+                placeholder="Hours / Note"
                 className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
               />
-              <button className="rounded-xl bg-sky-700 px-4 py-2 text-xs font-bold text-white">
-                Generate for All Flats
-              </button>
+              <button className="rounded-xl bg-sky-700 py-2 text-xs font-bold text-white">+ Add Contact</button>
             </form>
 
-            <div className="space-y-3">
-              {state.bills.map((b) => (
-                <div key={b.id} className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-soft">
+            <div className="grid gap-3 sm:grid-cols-2">
+              {state.vendors.map((v) => (
+                <div key={v.id} className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-soft">
                   <div>
-                    <p className="text-sm font-extrabold text-slate-900">
-                      Flat {b.flatNumber} — {b.monthLabel} ({formatCurrency(b.amount)})
-                    </p>
+                    <p className="text-sm font-bold text-slate-900">{v.name}</p>
                     <p className="text-xs text-slate-500">
-                      Due: {b.dueDate}
-                      {b.utrNumber ? ` • UTR: ${b.utrNumber}` : ''}
+                      {v.category} • {v.phone} {v.note ? `• ${v.note}` : ''}
                     </p>
-                    {b.receiptDataUrl && (
-                      <a
-                        href={b.receiptDataUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="mt-1 inline-block text-xs font-bold text-sky-700 hover:underline"
-                      >
-                        View Uploaded Screenshot →
-                      </a>
-                    )}
                   </div>
-
-                  <div className="flex items-center gap-2">
-                    {b.status === 'verification_pending' ? (
-                      <>
-                        <button
-                          onClick={() => verifyBillPayment(b.id, false)}
-                          className="inline-flex items-center gap-1 rounded-xl bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700"
-                        >
-                          <XCircle className="h-4 w-4" /> Reject
-                        </button>
-                        <button
-                          onClick={() => verifyBillPayment(b.id, true)}
-                          className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white"
-                        >
-                          <CheckCircle2 className="h-4 w-4" /> Verify Paid
-                        </button>
-                      </>
-                    ) : (
-                      <span
-                        className={cn(
-                          'rounded-full px-3 py-1 text-[11px] font-bold uppercase',
-                          b.status === 'paid'
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : b.status === 'rejected'
-                            ? 'bg-rose-100 text-rose-800'
-                            : 'bg-slate-100 text-slate-700'
-                        )}
-                      >
-                        {b.status}
-                      </span>
-                    )}
-                  </div>
+                  <button onClick={() => deleteVendor(v.id)} className="text-slate-400 hover:text-rose-600">
+                    <Trash2 className="h-4 w-4" />
+                  </button>
                 </div>
               ))}
             </div>

@@ -188,6 +188,52 @@ export interface AccessRequest {
   createdAt: number;
 }
 
+export type ChildExitPolicy = 'ask' | 'allowed' | 'blocked';
+
+export interface ParcelEntry {
+  id: string;
+  flatNumber: string;
+  company: string; // Amazon, Flipkart, Swiggy, Courier, etc.
+  count: number;
+  note?: string;
+  photoDataUrl?: string;
+  loggedByGuard: string;
+  status: 'at_gate' | 'collected';
+  createdAt: number;
+  collectedAt?: number;
+}
+
+export interface VendorContact {
+  id: string;
+  name: string;
+  category: 'Emergency' | 'Plumber' | 'Electrician' | 'Lift' | 'Security' | 'Housekeeping' | 'Committee' | 'Hospital';
+  phone: string;
+  note?: string;
+}
+
+export interface ParkingAlert {
+  id: string;
+  vehicleNumber: string;
+  flatNumber?: string; // resolved privately via plate index or "Unknown"
+  locationNote: string;
+  photoDataUrl?: string;
+  reportedBy: string;
+  status: 'open' | 'resolved';
+  createdAt: number;
+  resolvedAt?: number;
+}
+
+export interface SocietyExpense {
+  id: string;
+  title: string;
+  category: 'Security Salary' | 'Electricity' | 'Lift AMC' | 'Water' | 'Repairs' | 'Housekeeping' | 'Event' | 'Other';
+  amount: number;
+  date: string; // YYYY-MM-DD
+  note?: string;
+  addedBy: string;
+  createdAt: number;
+}
+
 export interface FlatDirectoryItem {
   flatNumber: string;
   tower: string;
@@ -200,6 +246,7 @@ export interface FlatDirectoryItem {
   membersCount: number;
   vehiclesCount?: number;
   vehicles: string[];
+  childExitPolicy?: ChildExitPolicy;
   medicalEmergencyNote?: string; // e.g. "Senior citizen — cardiac care"
   emergencyContact?: string; // e.g. "Dr. Rao / Son +91..."
   previousResidents?: PastResidentRecord[];
@@ -234,6 +281,10 @@ export interface AppState {
   complaints: Complaint[];
   bookings: AmenityBooking[];
   bills: MaintenanceBill[];
+  expenses: SocietyExpense[];
+  parcels: ParcelEntry[];
+  vendors: VendorContact[];
+  parkingAlerts: ParkingAlert[];
   sosAlerts: SOSAlert[];
   flats: FlatDirectoryItem[];
   guards: GuardProfile[];
