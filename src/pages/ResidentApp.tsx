@@ -283,7 +283,7 @@ export const ResidentApp: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <button
               onClick={() => setShowSOSModal(true)}
               className="flex h-9 items-center gap-1 rounded-xl bg-rose-600 px-3 text-xs font-bold text-white shadow-sm transition hover:bg-rose-700"
@@ -291,6 +291,13 @@ export const ResidentApp: React.FC = () => {
             >
               <ShieldAlert className="h-4 w-4" />
               SOS
+            </button>
+            <button
+              onClick={() => setShowTheme(true)}
+              className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-brand-700 hover:bg-slate-50"
+              title="Theme & Font Size"
+            >
+              <Palette className="h-4 w-4" />
             </button>
             <button
               onClick={() => setShowInstall(true)}

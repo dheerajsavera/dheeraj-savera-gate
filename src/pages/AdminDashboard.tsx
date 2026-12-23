@@ -202,9 +202,18 @@ export const AdminDashboard: React.FC = () => {
               <p className="text-[11px] text-slate-500">{state.settings.societyName}</p>
             </div>
           </div>
-          <button onClick={logout} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 md:hidden">
-            <LogOut className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={() => setShowTheme(true)}
+              className="rounded-lg p-1.5 text-brand-700 hover:bg-slate-100 md:hidden"
+              title="Theme & Font Size"
+            >
+              <Palette className="h-4 w-4" />
+            </button>
+            <button onClick={logout} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 md:hidden">
+              <LogOut className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         <nav className="flex gap-1 overflow-x-auto p-3 md:flex-1 md:flex-col">
@@ -240,6 +249,13 @@ export const AdminDashboard: React.FC = () => {
         </nav>
 
         <div className="hidden border-t border-slate-100 p-4 md:block">
+          <button
+            onClick={() => setShowTheme(true)}
+            className="mb-2.5 flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+          >
+            <Palette className="h-3.5 w-3.5 text-brand-700" />
+            Theme &amp; Font Size
+          </button>
           <div className="mb-3 rounded-xl bg-slate-50 p-3 text-[11px] text-slate-600">
             <p className="font-bold text-slate-800">{isFirebaseConfigured ? 'Firebase Active' : 'Local Sync Mode'}</p>
             <p className="mt-0.5">Running at $0/month</p>
@@ -1798,7 +1814,7 @@ export const AdminDashboard: React.FC = () => {
                 className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
               >
                 <Palette className="h-4 w-4 text-brand-700" />
-                Choose Theme
+                Theme &amp; Font Size
               </button>
               <button
                 onClick={resetDemoData}
