@@ -2,54 +2,177 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  --brand-50: #f0fdfa;
-  --brand-100: #ccfbf1;
-  --brand-200: #99f6e4;
-  --brand-600: #0d9488;
-  --brand-700: #0f766e;
-  --brand-800: #115e59;
+/* Theme accent CSS variables (applied globally across Home, Resident, Guard & Admin) */
+:root,
+html[data-accent='emerald'] {
+  --accent-50: #f0fdfa;
+  --accent-100: #ccfbf1;
+  --accent-200: #99f6e4;
+  --accent-500: #14b8a6;
+  --accent-600: #0d9488;
+  --accent-700: #0f766e;
+  --accent-800: #115e59;
+  --accent-900: #134e4a;
 }
 
-/* Dark theme overrides for crisp readable surfaces */
+html[data-accent='indigo'] {
+  --accent-50: #eef2ff;
+  --accent-100: #e0e7ff;
+  --accent-200: #c7d2fe;
+  --accent-500: #6366f1;
+  --accent-600: #4f46e5;
+  --accent-700: #4338ca;
+  --accent-800: #3730a3;
+  --accent-900: #312e81;
+}
+
+html[data-accent='amber'] {
+  --accent-50: #fffbeb;
+  --accent-100: #fef3c7;
+  --accent-200: #fde68a;
+  --accent-500: #f59e0b;
+  --accent-600: #d97706;
+  --accent-700: #b45309;
+  --accent-800: #92400e;
+  --accent-900: #78350f;
+}
+
+html[data-accent='rose'] {
+  --accent-50: #fff1f2;
+  --accent-100: #ffe4e6;
+  --accent-200: #fecdd3;
+  --accent-500: #f43f5e;
+  --accent-600: #e11d48;
+  --accent-700: #be123c;
+  --accent-800: #9f1239;
+  --accent-900: #881337;
+}
+
+/* Global accent overrides for ALL portals (brand-* + sky-* in Admin + Guard header) */
+.bg-brand-700,
+.bg-sky-700,
+header.bg-slate-900 {
+  background-color: var(--accent-700) !important;
+}
+.bg-brand-600,
+.bg-sky-600 {
+  background-color: var(--accent-600) !important;
+}
+.hover\:bg-brand-800:hover,
+.hover\:bg-sky-800:hover {
+  background-color: var(--accent-800) !important;
+}
+.hover\:bg-brand-100:hover,
+.hover\:bg-sky-100:hover {
+  background-color: var(--accent-100) !important;
+}
+.text-brand-700,
+.text-sky-700 {
+  color: var(--accent-700) !important;
+}
+.text-brand-800,
+.text-sky-800 {
+  color: var(--accent-800) !important;
+}
+.bg-brand-50,
+.bg-sky-50 {
+  background-color: var(--accent-50) !important;
+}
+.bg-brand-100,
+.bg-sky-100 {
+  background-color: var(--accent-100) !important;
+}
+.border-brand-200,
+.border-brand-300,
+.border-sky-200,
+.ring-sky-200 {
+  border-color: var(--accent-200) !important;
+  --tw-ring-color: var(--accent-200) !important;
+}
+.from-brand-700 {
+  --tw-gradient-from: var(--accent-700) var(--tw-gradient-from-position) !important;
+}
+.to-brand-500,
+.to-brand-600 {
+  --tw-gradient-to: var(--accent-500) var(--tw-gradient-to-position) !important;
+}
+.focus\:border-brand-600:focus,
+.focus\:border-sky-600:focus {
+  border-color: var(--accent-600) !important;
+}
+
+/* Dark theme overrides for crisp readable surfaces across ALL portals */
+html.dark,
 html.dark body {
-  background-color: #0b1120;
-  color: #f1f5f9;
+  background-color: #0b1120 !important;
+  color: #f1f5f9 !important;
 }
 html.dark .bg-white,
 html.dark .bg-white\/90,
-html.dark .bg-white\/95 {
+html.dark .bg-white\/95,
+html.dark aside {
   background-color: #131c31 !important;
-  color: #f1f5f9;
+  color: #f1f5f9 !important;
 }
 html.dark .bg-\[\#F4F6F8\],
 html.dark .bg-slate-50,
+html.dark .bg-slate-50\/70,
 html.dark .bg-slate-100 {
-  background-color: #0b1120 !important;
+  background-color: #0f172a !important;
+}
+html.dark .bg-slate-200\/70 {
+  background-color: #1e293b !important;
+}
+html.dark .bg-brand-50,
+html.dark .bg-sky-50,
+html.dark .bg-brand-100,
+html.dark .bg-sky-100 {
+  background-color: #1e293b !important;
+}
+html.dark .bg-emerald-50,
+html.dark .bg-amber-50,
+html.dark .bg-rose-50 {
+  background-color: #1a2438 !important;
 }
 html.dark .border-slate-200,
 html.dark .border-slate-200\/80,
 html.dark .border-slate-200\/70,
-html.dark .border-slate-100 {
-  border-color: #24324d !important;
+html.dark .border-slate-100,
+html.dark .divide-slate-100 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #26344f !important;
+}
+html.dark .ring-slate-200 {
+  --tw-ring-color: #334155 !important;
 }
 html.dark .text-slate-900,
 html.dark .text-slate-800 {
-  color: #f1f5f9 !important;
+  color: #f8fafc !important;
 }
 html.dark .text-slate-700,
 html.dark .text-slate-600 {
   color: #cbd5e1 !important;
 }
-html.dark .text-slate-500 {
+html.dark .text-slate-500,
+html.dark .text-slate-400 {
   color: #94a3b8 !important;
+}
+html.dark .text-brand-700,
+html.dark .text-brand-800,
+html.dark .text-sky-700,
+html.dark .text-sky-800 {
+  color: var(--accent-500) !important;
 }
 html.dark input,
 html.dark select,
 html.dark textarea {
-  background-color: #0f172a !important;
-  color: #f1f5f9 !important;
+  background-color: #0b1120 !important;
+  color: #f8fafc !important;
   border-color: #334155 !important;
+}
+html.dark .hover\:bg-slate-50:hover,
+html.dark .hover\:bg-slate-50\/70:hover,
+html.dark .hover\:bg-slate-100:hover {
+  background-color: #1e293b !important;
 }
 html.dark .from-slate-50 {
   --tw-gradient-from: #0b1120 var(--tw-gradient-from-position) !important;
@@ -61,100 +184,18 @@ html.dark .to-slate-100 {
   --tw-gradient-to: #0b1120 var(--tw-gradient-to-position) !important;
 }
 
-/* Accent theme palettes */
-html[data-accent='indigo'] .bg-brand-700,
-html[data-accent='indigo'] .bg-brand-600 {
-  background-color: #4338ca !important;
-}
-html[data-accent='indigo'] .hover\:bg-brand-800:hover {
-  background-color: #3730a3 !important;
-}
-html[data-accent='indigo'] .text-brand-700,
-html[data-accent='indigo'] .text-brand-800 {
-  color: #4338ca !important;
-}
-html[data-accent='indigo'] .bg-brand-50,
-html[data-accent='indigo'] .bg-brand-100 {
-  background-color: #eef2ff !important;
-}
-html[data-accent='indigo'] .border-brand-200,
-html[data-accent='indigo'] .border-brand-300 {
-  border-color: #c7d2fe !important;
-}
-html[data-accent='indigo'] .from-brand-700 {
-  --tw-gradient-from: #4338ca var(--tw-gradient-from-position) !important;
-}
-html[data-accent='indigo'] .to-brand-500,
-html[data-accent='indigo'] .to-brand-600 {
-  --tw-gradient-to: #6366f1 var(--tw-gradient-to-position) !important;
-}
-
-html[data-accent='amber'] .bg-brand-700,
-html[data-accent='amber'] .bg-brand-600 {
-  background-color: #b45309 !important;
-}
-html[data-accent='amber'] .hover\:bg-brand-800:hover {
-  background-color: #92400e !important;
-}
-html[data-accent='amber'] .text-brand-700,
-html[data-accent='amber'] .text-brand-800 {
-  color: #b45309 !important;
-}
-html[data-accent='amber'] .bg-brand-50,
-html[data-accent='amber'] .bg-brand-100 {
-  background-color: #fffbeb !important;
-}
-html[data-accent='amber'] .border-brand-200,
-html[data-accent='amber'] .border-brand-300 {
-  border-color: #fde68a !important;
-}
-html[data-accent='amber'] .from-brand-700 {
-  --tw-gradient-from: #b45309 var(--tw-gradient-from-position) !important;
-}
-html[data-accent='amber'] .to-brand-500,
-html[data-accent='amber'] .to-brand-600 {
-  --tw-gradient-to: #f59e0b var(--tw-gradient-to-position) !important;
-}
-
-html[data-accent='rose'] .bg-brand-700,
-html[data-accent='rose'] .bg-brand-600 {
-  background-color: #be123c !important;
-}
-html[data-accent='rose'] .hover\:bg-brand-800:hover {
-  background-color: #9f1239 !important;
-}
-html[data-accent='rose'] .text-brand-700,
-html[data-accent='rose'] .text-brand-800 {
-  color: #be123c !important;
-}
-html[data-accent='rose'] .bg-brand-50,
-html[data-accent='rose'] .bg-brand-100 {
-  background-color: #fff1f2 !important;
-}
-html[data-accent='rose'] .border-brand-200,
-html[data-accent='rose'] .border-brand-300 {
-  border-color: #fecdd3 !important;
-}
-html[data-accent='rose'] .from-brand-700 {
-  --tw-gradient-from: #be123c var(--tw-gradient-from-position) !important;
-}
-html[data-accent='rose'] .to-brand-500,
-html[data-accent='rose'] .to-brand-600 {
-  --tw-gradient-to: #f43f5e var(--tw-gradient-to-position) !important;
-}
-
-/* Dynamic root font size scaling (scales all Tailwind rem text & spacing cleanly!) */
+/* Dynamic root font size scaling (scales ALL Tailwind rem text & buttons immediately!) */
 html[data-font='sm'] {
-  font-size: 14px;
+  font-size: 13.5px !important;
 }
 html[data-font='md'] {
-  font-size: 16px;
+  font-size: 16px !important;
 }
 html[data-font='lg'] {
-  font-size: 18px;
+  font-size: 18.5px !important;
 }
 html[data-font='xl'] {
-  font-size: 20px;
+  font-size: 21px !important;
 }
 
 @layer base {
@@ -220,7 +261,6 @@ html[data-font='xl'] {
   animation: pulseGreen 1.8s infinite;
 }
 
-/* Subtle scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

@@ -152,6 +152,9 @@ export const ThemeModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             );
           })}
         </div>
+        <div className="mt-2 rounded-xl bg-slate-50 px-3 py-2 text-center text-sm font-semibold text-slate-700">
+          Preview: Dheeraj Savera • Flat A-101
+        </div>
 
         {/* Color Accent Picker */}
         <p className="mb-2 mt-5 text-xs font-bold uppercase tracking-wider text-slate-500">Accent Color</p>
