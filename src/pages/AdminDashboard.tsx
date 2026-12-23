@@ -24,6 +24,7 @@ import {
   XCircle
 } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
+import { APP_CONFIG, buildFlatNumber, getAllTowerFloors, getUnitsForFloor } from '../config/app';
 import { cn, exportToCsv, formatCurrency, formatRelativeTime, formatTime } from '../lib/utils';
 import { downloadFlatsSampleTemplate, exportFlatsToExcel, parseFlatsSpreadsheet } from '../lib/excel';
 import { openPrintableReceipt } from '../lib/receipt';
@@ -98,8 +99,11 @@ export const AdminDashboard: React.FC = () => {
   const [billAmount, setBillAmount] = useState('3500');
   const [billDue, setBillDue] = useState('2027-01-31');
 
-  // Flat form + search + inline edit
-  const [fNum, setFNum] = useState('');
+  // Flat form (Tower / Floor / Flat dropdowns — zero typing errors!) + search + inline edit
+  const [fTower, setFTower] = useState<string>('A');
+  const [fFloor, setFFloor] = useState<number>(1);
+  const [fUnit, setFUnit] = useState<number>(1);
+  const fNum = buildFlatNumber(fTower, fFloor, fUnit);
   const [fOwner, setFOwner] = useState('');
   const [fPhone, setFPhone] = useState('');
   const [fEmail, setFEmail] = useState('');
@@ -476,68 +480,115 @@ export const AdminDashboard: React.FC = () => {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!fNum.trim() || !fOwner.trim() || !fEmail.trim()) return;
-                const clean = fNum.trim().toUpperCase();
+                if (!fOwner.trim() || !fEmail.trim()) return;
                 addFlat({
-                  flatNumber: clean,
-                  tower: clean.split('-')[0] || 'A',
-                  floor: parseInt(clean.split('-')[1]?.[0] || '1', 10) || 1,
+                  flatNumber: fNum,
+                  tower: fTower,
+                  floor: fFloor,
                   ownerName: fOwner.trim(),
                   phone: fPhone.trim() || '+91 98200 00000',
                   email: fEmail.trim().toLowerCase(),
+                  memberEmails: [fEmail.trim().toLowerCase()],
                   occupancy: fOcc,
                   membersCount: fOcc === 'Vacant' ? 0 : 2,
                   vehiclesCount: 0,
                   vehicles: []
                 });
-                setFNum('');
                 setFOwner('');
                 setFPhone('');
                 setFEmail('');
               }}
-              className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-soft sm:grid-cols-6"
+              className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-soft"
             >
-              <input
-                required
-                value={fNum}
-                onChange={(e) => setFNum(e.target.value)}
-                placeholder="Flat (e.g. A-101)"
-                className="rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-sky-600"
-              />
-              <input
-                required
-                value={fOwner}
-                onChange={(e) => setFOwner(e.target.value)}
-                placeholder="Resident Name"
-                className="rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-sky-600"
-              />
-              <input
-                required
-                type="email"
-                value={fEmail}
-                onChange={(e) => setFEmail(e.target.value)}
-                placeholder="Login Gmail *"
-                className="rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-sky-600"
-              />
-              <input
-                value={fPhone}
-                onChange={(e) => setFPhone(e.target.value)}
-                placeholder="Phone"
-                className="rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-sky-600"
-              />
-              <select
-                value={fOcc}
-                onChange={(e) => setFOcc(e.target.value as 'Owner' | 'Rented' | 'Vacant')}
-                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
-              >
-                <option value="Owner">Owner</option>
-                <option value="Rented">Rented</option>
-                <option value="Vacant">Vacant</option>
-              </select>
-              <button className="inline-flex items-center justify-center gap-1 rounded-xl bg-sky-700 px-4 py-2 text-xs font-bold text-white">
-                <Plus className="h-4 w-4" />
-                Save Flat
-              </button>
+              <div className="grid grid-cols-3 gap-2 sm:flex sm:items-center sm:gap-2">
+                <div className="sm:w-28">
+                  <label className="mb-1 block text-[10px] font-bold uppercase text-slate-500">Tower</label>
+                  <select
+                    value={fTower}
+                    onChange={(e) => {
+                      setFTower(e.target.value);
+                      setFUnit(1);
+                    }}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-bold outline-none focus:border-sky-600"
+                  >
+                    {APP_CONFIG.towers.map((tw) => (
+                      <option key={tw} value={tw}>
+                        Tower {tw}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="sm:w-28">
+                  <label className="mb-1 block text-[10px] font-bold uppercase text-slate-500">Floor</label>
+                  <select
+                    value={fFloor}
+                    onChange={(e) => setFFloor(Number(e.target.value))}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-bold outline-none focus:border-sky-600"
+                  >
+                    {getAllTowerFloors().map((fl) => (
+                      <option key={fl} value={fl}>
+                        Floor {fl}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="sm:w-28">
+                  <label className="mb-1 block text-[10px] font-bold uppercase text-slate-500">Flat No.</label>
+                  <select
+                    value={fUnit}
+                    onChange={(e) => setFUnit(Number(e.target.value))}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-bold outline-none focus:border-sky-600"
+                  >
+                    {getUnitsForFloor(fTower, state.settings.towerFlatsPerFloor).map((u) => (
+                      <option key={u} value={u}>
+                        {buildFlatNumber(fTower, fFloor, u)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="col-span-3 flex items-end sm:ml-auto">
+                  <span className="inline-flex items-center rounded-xl bg-sky-50 px-3 py-2 text-xs font-extrabold text-sky-800 ring-1 ring-sky-200">
+                    Selected: {fNum}
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-5">
+                <input
+                  required
+                  value={fOwner}
+                  onChange={(e) => setFOwner(e.target.value)}
+                  placeholder="Resident Name *"
+                  className="rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-sky-600"
+                />
+                <input
+                  required
+                  type="email"
+                  value={fEmail}
+                  onChange={(e) => setFEmail(e.target.value)}
+                  placeholder="Login Gmail *"
+                  className="rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-sky-600"
+                />
+                <input
+                  value={fPhone}
+                  onChange={(e) => setFPhone(e.target.value)}
+                  placeholder="Phone"
+                  className="rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-sky-600"
+                />
+                <select
+                  value={fOcc}
+                  onChange={(e) => setFOcc(e.target.value as 'Owner' | 'Rented' | 'Vacant')}
+                  className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
+                >
+                  <option value="Owner">Owner</option>
+                  <option value="Rented">Rented</option>
+                  <option value="Vacant">Vacant</option>
+                </select>
+                <button className="inline-flex items-center justify-center gap-1 rounded-xl bg-sky-700 px-4 py-2 text-xs font-bold text-white hover:bg-sky-800">
+                  <Plus className="h-4 w-4" />
+                  Save {fNum}
+                </button>
+              </div>
             </form>
 
             <input
