@@ -149,7 +149,8 @@ export interface SOSAlert {
   flatNumber: string;
   residentName: string;
   phone: string;
-  type: 'Medical' | 'Security' | 'Fire' | 'Lift Stuck';
+  type: 'Medical' | 'Security' | 'Fire' | 'Lift Stuck' | 'Silent Duress';
+  silent?: boolean;
   message: string;
   status: 'active' | 'acknowledged' | 'resolved';
   createdAt: number;
@@ -234,6 +235,29 @@ export interface SocietyExpense {
   createdAt: number;
 }
 
+export type UtilityState = 'normal' | 'maintenance' | 'down';
+
+export interface SocietyUtilityStatus {
+  id: string; // 'water' | 'power' | 'lift_A' | 'lift_B' | 'lift_C' | 'lift_D' | 'lift_E'
+  label: string;
+  state: UtilityState;
+  note?: string; // e.g. "ETA 4:00 PM"
+  updatedAt: number;
+}
+
+export interface CarpoolRide {
+  id: string;
+  postedByName: string;
+  flatNumber: string;
+  from: string;
+  to: string;
+  whenText: string; // e.g. "Tomorrow 8:30 AM"
+  seatsTotal: number;
+  seatsTakenByFlats: string[];
+  note?: string; // e.g. "Own car • ₹80 fuel split"
+  createdAt: number;
+}
+
 export interface FlatDirectoryItem {
   flatNumber: string;
   tower: string;
@@ -247,6 +271,8 @@ export interface FlatDirectoryItem {
   vehiclesCount?: number;
   vehicles: string[];
   childExitPolicy?: ChildExitPolicy;
+  awayMode?: boolean;
+  awayUntil?: string; // YYYY-MM-DD
   medicalEmergencyNote?: string; // e.g. "Senior citizen — cardiac care"
   emergencyContact?: string; // e.g. "Dr. Rao / Son +91..."
   previousResidents?: PastResidentRecord[];
@@ -285,6 +311,8 @@ export interface AppState {
   parcels: ParcelEntry[];
   vendors: VendorContact[];
   parkingAlerts: ParkingAlert[];
+  carpools: CarpoolRide[];
+  utilityStatuses: SocietyUtilityStatus[];
   sosAlerts: SOSAlert[];
   flats: FlatDirectoryItem[];
   guards: GuardProfile[];

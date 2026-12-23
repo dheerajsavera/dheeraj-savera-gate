@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BellRing, CheckCircle2, PhoneCall, ShieldCheck, Volume2, XCircle } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { startContinuousRing, stopContinuousRing, unlockAudio } from '../lib/utils';
+import { haptic } from '../lib/haptics';
 import { showLocalBrowserNotification } from '../lib/firebase';
 import { APP_CONFIG } from '../config/app';
 
@@ -11,10 +12,12 @@ import { APP_CONFIG } from '../config/app';
  * until the resident taps ALLOW IN or DENY ENTRY.
  */
 export const IncomingCallOverlay: React.FC = () => {
-  const { state, updateVisitorStatus } = useAppStore();
+  const { state, updateVisitorStatus, triggerSilentDuress } = useAppStore();
   const user = state.currentUser;
   const [elapsedSec, setElapsedSec] = useState(0);
   const [soundReady, setSoundReady] = useState(true);
+  const holdTimerRef = useRef<number | null>(null);
+  const duressFiredRef = useRef(false);
 
   const pendingVisitors = useMemo(() => {
     if (!user || user.role !== 'resident') return [];
@@ -75,7 +78,27 @@ export const IncomingCallOverlay: React.FC = () => {
 
   const handleDecision = (status: 'approved' | 'denied') => {
     stopContinuousRing();
+    haptic(status === 'approved' ? 'success' : 'error');
     updateVisitorStatus(current.id, status);
+  };
+
+  // Hidden Silent Duress: long-press ALLOW IN for 1.5s -> looks normal to an intruder,
+  // approves entry & secretly dispatches Guard + Admin!
+  const startAllowHold = () => {
+    duressFiredRef.current = false;
+    holdTimerRef.current = window.setTimeout(() => {
+      duressFiredRef.current = true;
+      triggerSilentDuress(current.name);
+      stopContinuousRing();
+      updateVisitorStatus(current.id, 'approved');
+    }, 1500);
+  };
+
+  const endAllowHold = () => {
+    if (holdTimerRef.current) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
   };
 
   return (
@@ -164,7 +187,17 @@ export const IncomingCallOverlay: React.FC = () => {
             DENY ENTRY
           </button>
           <button
-            onClick={() => handleDecision('approved')}
+            onPointerDown={startAllowHold}
+            onPointerUp={endAllowHold}
+            onPointerLeave={endAllowHold}
+            onPointerCancel={endAllowHold}
+            onClick={() => {
+              if (duressFiredRef.current) {
+                duressFiredRef.current = false;
+                return;
+              }
+              handleDecision('approved');
+            }}
             className="animate-pulse-green flex flex-col items-center justify-center gap-2 rounded-3xl bg-emerald-500 py-5 text-sm font-extrabold text-white shadow-xl shadow-emerald-900/50 transition hover:bg-emerald-400 active:scale-95"
           >
             <CheckCircle2 className="h-9 w-9" />

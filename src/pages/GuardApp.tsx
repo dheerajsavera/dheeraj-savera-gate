@@ -31,6 +31,7 @@ import type { VisitorEntry, VisitorType } from '../types';
 import { QrScannerModal } from '../components/QrScannerModal';
 import { CameraCaptureModal } from '../components/CameraCaptureModal';
 import { ThemeModal } from '../components/ThemeModal';
+import { SocietyStatusBar } from '../components/SocietyStatusBar';
 
 type GuardTab = 'verify' | 'entry' | 'parcel' | 'inside' | 'help' | 'tools';
 
@@ -255,6 +256,15 @@ export const GuardApp: React.FC = () => {
           );
         })}
       </div>
+      {state.flats.find((f) => f.flatNumber === vFlat)?.awayMode && (
+        <div className="rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-800">
+          ⚠️ Flat {vFlat} is on <strong>VACATION / AWAY MODE</strong>
+          {state.flats.find((f) => f.flatNumber === vFlat)?.awayUntil
+            ? ` (until ${state.flats.find((f) => f.flatNumber === vFlat)?.awayUntil})`
+            : ''}
+          . Double-check visitor or hold parcel at gate!
+        </div>
+      )}
     </div>
   );
 
@@ -346,6 +356,8 @@ export const GuardApp: React.FC = () => {
       )}
 
       <main className="mx-auto max-w-3xl px-4 pt-4">
+        <SocietyStatusBar compact />
+
         {pendingList.length > 0 && tab !== 'inside' && (
           <button
             onClick={() => setTab('inside')}

@@ -5,6 +5,7 @@ import type {
   AdminProfile,
   AmenityBooking,
   AppState,
+  CarpoolRide,
   ChildExitPolicy,
   Complaint,
   ComplaintStatus,
@@ -20,13 +21,16 @@ import type {
   SOSAlert,
   SocietyExpense,
   SocietySettings,
+  SocietyUtilityStatus,
   UserProfile,
   UserRole,
+  UtilityState,
   VendorContact,
   VisitorEntry,
   VisitorStatus
 } from '../types';
 import { generateId, generatePasscode, getInitials, playAlertSound, stopContinuousRing } from '../lib/utils';
+import { haptic } from '../lib/haptics';
 import {
   getFirebaseServices,
   isFirebaseConfigured,
@@ -38,7 +42,7 @@ import {
 import { APP_CONFIG } from '../config/app';
 import { collection, deleteDoc, doc, onSnapshot, query, setDoc, updateDoc, where } from 'firebase/firestore';
 
-const STORAGE_KEY = 'dheeraj_savera_state_v6';
+const STORAGE_KEY = 'dheeraj_savera_state_v7';
 const CHANNEL_NAME = 'dheeraj_savera_realtime_sync';
 const SOCIETY_PATH = `societies/${APP_CONFIG.societyId}`;
 
@@ -131,10 +135,18 @@ interface StoreContextValue {
   // Wrong Parking Alerts (privacy-safe plate lookup)
   reportWrongParking: (vehicleNumber: string, locationNote: string, photoDataUrl?: string) => ParkingAlert;
   resolveParkingAlert: (id: string) => void;
-  // Child Exit Permission
+  // Child Exit Permission & Away / Vacation Mode
   updateChildExitPolicy: (flatNumber: string, policy: ChildExitPolicy) => void;
-  // SOS
+  updateAwayMode: (flatNumber: string, awayMode: boolean, awayUntil?: string) => void;
+  // Live Society Status Bar (Water, Power, Lifts A–E)
+  updateUtilityStatus: (id: string, state: UtilityState, note?: string) => void;
+  // Society Carpool Board
+  addCarpool: (data: Omit<CarpoolRide, 'id' | 'seatsTakenByFlats' | 'createdAt'>) => void;
+  toggleJoinCarpool: (rideId: string, flatNumber: string) => void;
+  deleteCarpool: (rideId: string) => void;
+  // SOS & Hidden Silent Duress Alert
   triggerSOS: (type: SOSAlert['type'], message: string) => void;
+  triggerSilentDuress: (visitorName: string) => void;
   updateSOSStatus: (id: string, status: SOSAlert['status']) => void;
   // Flats, Guards, Co-Admins, Access Requests & Move-out (Admin-only mutations)
   addFlat: (flat: FlatDirectoryItem) => void;
@@ -176,6 +188,8 @@ function loadState(): AppState {
       parcels: parsed.parcels || INITIAL_STATE.parcels,
       vendors: parsed.vendors || INITIAL_STATE.vendors,
       parkingAlerts: parsed.parkingAlerts || [],
+      carpools: parsed.carpools || INITIAL_STATE.carpools,
+      utilityStatuses: parsed.utilityStatuses || INITIAL_STATE.utilityStatuses,
       flats: (parsed.flats || INITIAL_STATE.flats).map((f) => ({
         ...f,
         memberEmails:
@@ -294,7 +308,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       colName: string,
       key: keyof Pick<
         AppState,
-        'visitors' | 'dailyHelp' | 'notices' | 'polls' | 'complaints' | 'bookings' | 'bills' | 'expenses' | 'parcels' | 'vendors' | 'parkingAlerts' | 'sosAlerts'
+        'visitors' | 'dailyHelp' | 'notices' | 'polls' | 'complaints' | 'bookings' | 'bills' | 'expenses' | 'parcels' | 'vendors' | 'parkingAlerts' | 'carpools' | 'utilityStatuses' | 'sosAlerts'
       >,
       sortByCreated = false
     ) => {
@@ -342,6 +356,8 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       bindCollection<ParcelEntry>('parcels', 'parcels', true),
       bindCollection<VendorContact>('vendors', 'vendors'),
       bindCollection<ParkingAlert>('parkingAlerts', 'parkingAlerts', true),
+      bindCollection<CarpoolRide>('carpools', 'carpools', true),
+      bindCollection<SocietyUtilityStatus>('utilityStatuses', 'utilityStatuses'),
       bindCollection<SOSAlert>('sosAlerts', 'sosAlerts', true),
       onSnapshot(
         flatsSource,
@@ -711,10 +727,12 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       if (status === 'approved') {
         stopContinuousRing();
+        haptic('success');
         playAlertSound('success');
         showToast('Entry approved — Guard notified', 'success');
       } else if (status === 'denied') {
         stopContinuousRing();
+        haptic('error');
         showToast('Entry denied — Guard notified', 'alert');
       } else if (status === 'checked_out') {
         showToast('Visitor checked out', 'info');
@@ -1143,9 +1161,130 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         })
       }));
       if (updated) syncDocToFirestore('flats', flatNumber, updated);
+      haptic('success');
       showToast(`Child exit permission updated: ${policy.toUpperCase()}`, 'success');
     },
     [commit, showToast]
+  );
+
+  const updateAwayMode = useCallback(
+    (flatNumber: string, awayMode: boolean, awayUntil?: string) => {
+      let updated: FlatDirectoryItem | undefined;
+      commit((prev) => ({
+        ...prev,
+        flats: prev.flats.map((f) => {
+          if (f.flatNumber !== flatNumber) return f;
+          updated = { ...f, awayMode, awayUntil: awayMode ? awayUntil || '' : '' };
+          return updated;
+        })
+      }));
+      if (updated) syncDocToFirestore('flats', flatNumber, updated);
+      haptic(awayMode ? 'warning' : 'success');
+      showToast(
+        awayMode ? `Away Mode ON for ${flatNumber} — Guards alerted` : `Welcome back! Away Mode turned OFF`,
+        awayMode ? 'info' : 'success'
+      );
+    },
+    [commit, showToast]
+  );
+
+  const updateUtilityStatus = useCallback(
+    (id: string, nextState: UtilityState, note?: string) => {
+      let updated: SocietyUtilityStatus | undefined;
+      commit((prev) => ({
+        ...prev,
+        utilityStatuses: prev.utilityStatuses.map((u) => {
+          if (u.id !== id) return u;
+          updated = { ...u, state: nextState, note: note ?? (nextState === 'normal' ? '' : u.note), updatedAt: Date.now() };
+          return updated;
+        })
+      }));
+      if (updated) syncDocToFirestore('utilityStatuses', id, updated);
+      haptic(nextState === 'normal' ? 'success' : 'warning');
+      showToast(`${updated?.label || id} marked ${nextState.toUpperCase()}`, nextState === 'down' ? 'alert' : 'info');
+    },
+    [commit, showToast]
+  );
+
+  const addCarpool = useCallback(
+    (data: Omit<CarpoolRide, 'id' | 'seatsTakenByFlats' | 'createdAt'>) => {
+      const ride: CarpoolRide = {
+        ...data,
+        id: generateId('cp'),
+        seatsTakenByFlats: [],
+        createdAt: Date.now()
+      };
+      commit((prev) => ({ ...prev, carpools: [ride, ...prev.carpools] }));
+      syncDocToFirestore('carpools', ride.id, ride);
+      haptic('success');
+      showToast('Carpool ride posted for neighbours!', 'success');
+    },
+    [commit, showToast]
+  );
+
+  const toggleJoinCarpool = useCallback(
+    (rideId: string, flatNumber: string) => {
+      let updated: CarpoolRide | undefined;
+      let joined = false;
+      commit((prev) => ({
+        ...prev,
+        carpools: prev.carpools.map((r) => {
+          if (r.id !== rideId) return r;
+          const exists = r.seatsTakenByFlats.includes(flatNumber);
+          if (!exists && r.seatsTakenByFlats.length >= r.seatsTotal) return r;
+          joined = !exists;
+          updated = {
+            ...r,
+            seatsTakenByFlats: exists
+              ? r.seatsTakenByFlats.filter((f) => f !== flatNumber)
+              : [...r.seatsTakenByFlats, flatNumber]
+          };
+          return updated;
+        })
+      }));
+      if (updated) syncDocToFirestore('carpools', rideId, updated);
+      haptic('success');
+      showToast(joined ? 'Seat reserved! Check flat number.' : 'Seat released', 'success');
+    },
+    [commit, showToast]
+  );
+
+  const deleteCarpool = useCallback(
+    (rideId: string) => {
+      commit((prev) => ({ ...prev, carpools: prev.carpools.filter((r) => r.id !== rideId) }));
+      deleteDocFromFirestore('carpools', rideId);
+      showToast('Carpool ride removed', 'info');
+    },
+    [commit, showToast]
+  );
+
+  // Silent Duress Alert: sends covert emergency alert to Security & Admin with NO siren/popup on resident's screen!
+  const triggerSilentDuress = useCallback(
+    (visitorName: string) => {
+      const user = state.currentUser;
+      const flat = state.flats.find((f) => f.flatNumber === user?.flatNumber);
+      const alert: SOSAlert = {
+        id: generateId('duress'),
+        flatNumber: user?.flatNumber || 'Main',
+        residentName: user?.name || 'Resident',
+        phone: user?.phone || '',
+        type: 'Silent Duress',
+        silent: true,
+        message: `COVERT DURESS triggered while approving "${visitorName}". DO NOT call flat loudly — dispatch guard discreetly!${
+          flat?.medicalEmergencyNote ? ` | MEDICAL: ${flat.medicalEmergencyNote}` : ''
+        }`,
+        status: 'active',
+        createdAt: Date.now()
+      };
+      commit(
+        (prev) => ({ ...prev, sosAlerts: [alert, ...prev.sosAlerts] }),
+        { kind: 'SOS_TRIGGERED', payload: { flatNumber: alert.flatNumber, type: 'Silent Duress' } }
+      );
+      syncDocToFirestore('sosAlerts', alert.id, alert);
+      // Intentionally subtle single tick ONLY (no loud sound, no red toast!)
+      haptic('select');
+    },
+    [state.currentUser, state.flats, commit]
   );
 
   const triggerSOS = useCallback(
@@ -1512,6 +1651,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         ...state.guards.map((g) => syncDocToFirestore('guards', g.id, g)),
         ...state.admins.map((a) => syncDocToFirestore('admins', a.email.toLowerCase(), a)),
         ...state.vendors.map((v) => syncDocToFirestore('vendors', v.id, v)),
+        ...state.utilityStatuses.map((u) => syncDocToFirestore('utilityStatuses', u.id, u)),
         syncDocToFirestore('meta', 'settings', state.settings)
       ]);
       showToast(`Synced ${state.flats.length} flats, ${state.guards.length} guards & ${state.admins.length} admins!`, 'success');
@@ -1636,7 +1776,13 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         reportWrongParking,
         resolveParkingAlert,
         updateChildExitPolicy,
+        updateAwayMode,
+        updateUtilityStatus,
+        addCarpool,
+        toggleJoinCarpool,
+        deleteCarpool,
         triggerSOS,
+        triggerSilentDuress,
         updateSOSStatus,
         addFlat,
         updateFlat,

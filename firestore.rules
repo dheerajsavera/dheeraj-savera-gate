@@ -141,6 +141,18 @@ service cloud.firestore {
       match /expenses/{expId} {
         allow read, write: if isAdmin(societyId);
       }
+
+      // Live Society Status Bar (Water, Power, Lifts A–E)
+      match /utilityStatuses/{statusId} {
+        allow read: if isVerifiedUser();
+        allow write: if isAdmin(societyId);
+      }
+
+      // Society Carpool Board (verified residents post & reserve seats)
+      match /carpools/{rideId} {
+        allow read, create, update: if isVerifiedUser();
+        allow delete: if isAdmin(societyId) || (isVerifiedUser() && resource.data.flatNumber != null);
+      }
     }
   }
 }

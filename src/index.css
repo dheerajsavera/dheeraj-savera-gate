@@ -204,6 +204,26 @@ html[data-font='xl'] {
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     -webkit-tap-highlight-color: transparent;
     overscroll-behavior-y: contain;
+    scroll-behavior: smooth;
+  }
+
+  /* Silky tactile button press feedback across Android, iPhone & Desktop */
+  button,
+  a,
+  [role='button'] {
+    transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1),
+      background-color 180ms ease,
+      color 160ms ease,
+      border-color 180ms ease,
+      box-shadow 180ms ease,
+      opacity 160ms ease;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  button:active:not(:disabled),
+  a:active,
+  [role='button']:active {
+    transform: scale(0.965);
   }
 
   .safe-top {

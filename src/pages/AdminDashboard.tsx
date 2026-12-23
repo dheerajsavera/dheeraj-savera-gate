@@ -62,6 +62,7 @@ export const AdminDashboard: React.FC = () => {
     seedCloudDirectory,
     addDailyHelp,
     updateSOSStatus,
+    updateUtilityStatus,
     updateSettings,
     pruneOldVisitorPhotos,
     resetDemoData,
@@ -318,7 +319,7 @@ export const AdminDashboard: React.FC = () => {
 
             <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
               {[
-                { label: 'Active Flats', value: kpis.totalFlats, sub: 'Registered in directory', color: 'text-slate-900' },
+                { label: 'Active Flats', value: kpis.totalFlats, sub: `${state.flats.filter((f) => f.awayMode).length} on Vacation/Away`, color: 'text-slate-900' },
                 { label: 'Visitors Inside', value: kpis.insideVisitors, sub: `${kpis.pendingApprovals} waiting approval`, color: 'text-brand-700' },
                 { label: 'Staff On-Site', value: kpis.staffOnSite, sub: `of ${state.dailyHelp.length} daily help`, color: 'text-emerald-700' },
                 { label: 'Dues Collected', value: formatCurrency(kpis.collected), sub: `${kpis.pendingProofs} awaiting check`, color: 'text-sky-700' }
@@ -329,6 +330,60 @@ export const AdminDashboard: React.FC = () => {
                   <p className="mt-1 text-[11px] text-slate-400">{card.sub}</p>
                 </div>
               ))}
+            </div>
+
+            {/* LIVE SOCIETY STATUS CONTROL (Water • Power • Lifts A–E) */}
+            <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-soft">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">Live Society Status Bar</h2>
+                  <p className="text-[11px] text-slate-500">Tap to update Water, Power, or Lifts A–E live for all residents &amp; guards.</p>
+                </div>
+              </div>
+              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                {(state.utilityStatuses || []).map((u) => (
+                  <div key={u.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-extrabold text-slate-900">{u.label}</span>
+                      <span
+                        className={cn(
+                          'h-2.5 w-2.5 rounded-full',
+                          u.state === 'normal' ? 'bg-emerald-500' : u.state === 'maintenance' ? 'bg-amber-500' : 'bg-rose-600'
+                        )}
+                      />
+                    </div>
+                    <div className="mt-2 grid grid-cols-3 gap-1">
+                      {(['normal', 'maintenance', 'down'] as const).map((st) => (
+                        <button
+                          key={st}
+                          onClick={() => {
+                            const note =
+                              st !== 'normal'
+                                ? window.prompt(`Optional ETA / note for ${u.label} (e.g. ETA 4:00 PM):`, u.note || '') ?? u.note
+                                : '';
+                            updateUtilityStatus(u.id, st, note);
+                          }}
+                          className={cn(
+                            'rounded-lg py-1 text-[10px] font-bold capitalize transition',
+                            u.state === st
+                              ? st === 'normal'
+                                ? 'bg-emerald-600 text-white'
+                                : st === 'maintenance'
+                                ? 'bg-amber-500 text-white'
+                                : 'bg-rose-600 text-white'
+                              : 'bg-white text-slate-600 ring-1 ring-slate-200'
+                          )}
+                        >
+                          {st === 'maintenance' ? 'Maint.' : st}
+                        </button>
+                      ))}
+                    </div>
+                    {u.note && u.state !== 'normal' && (
+                      <p className="mt-1.5 text-[10px] font-medium text-slate-600">{u.note}</p>
+                    )}
+                  </div>
+                ))}
+              </div>
             </div>
 
             <div className="grid gap-6 lg:grid-cols-2">

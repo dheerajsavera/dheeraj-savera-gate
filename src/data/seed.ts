@@ -459,5 +459,28 @@ export const INITIAL_STATE: AppState = {
     { id: 'vnd_6', name: 'Nearest Multispeciality Hospital', category: 'Hospital', phone: '+91 22 2600 1234', note: 'Emergency Ward' }
   ],
   parkingAlerts: [],
+  carpools: [
+    {
+      id: 'cp_1',
+      postedByName: 'Priya Sharma',
+      flatNumber: 'A-402',
+      from: 'Dheeraj Savera',
+      to: 'Andheri East (Metro / MIDC)',
+      whenText: 'Tomorrow • 8:30 AM',
+      seatsTotal: 3,
+      seatsTakenByFlats: ['B-503'],
+      note: 'Own car • AC • Free for neighbours',
+      createdAt: now - 3 * hr
+    }
+  ],
+  utilityStatuses: [
+    { id: 'water', label: 'Water', state: 'normal', updatedAt: now },
+    { id: 'power', label: 'Power', state: 'normal', updatedAt: now },
+    { id: 'lift_A', label: 'Lift A', state: 'normal', updatedAt: now },
+    { id: 'lift_B', label: 'Lift B', state: 'normal', updatedAt: now },
+    { id: 'lift_C', label: 'Lift C', state: 'normal', updatedAt: now },
+    { id: 'lift_D', label: 'Lift D', state: 'normal', updatedAt: now },
+    { id: 'lift_E', label: 'Lift E', state: 'normal', updatedAt: now }
+  ],
   sosAlerts: []
 };

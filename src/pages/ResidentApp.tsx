@@ -45,6 +45,7 @@ import type { AmenityBooking, ComplaintCategory, MaintenanceBill, SOSAlert, Visi
 import { QrCodeView } from '../components/QrCodeView';
 import { InstallModal } from '../components/InstallPrompt';
 import { ThemeModal } from '../components/ThemeModal';
+import { SocietyStatusBar } from '../components/SocietyStatusBar';
 import { openPrintableReceipt } from '../lib/receipt';
 
 type ResTab = 'home' | 'gate' | 'help' | 'community' | 'dues' | 'profile';
@@ -80,6 +81,10 @@ export const ResidentApp: React.FC = () => {
     reportWrongParking,
     resolveParkingAlert,
     updateChildExitPolicy,
+    updateAwayMode,
+    addCarpool,
+    toggleJoinCarpool,
+    deleteCarpool,
     triggerSOS,
     addVehicleToCurrentUser,
     addFamilyMemberToCurrentUser,
@@ -94,6 +99,11 @@ export const ResidentApp: React.FC = () => {
   const [gateFilter, setGateFilter] = useState<'all' | 'pre_approved' | 'pending' | 'checked_in' | 'checked_out'>('all');
   const [parkPlate, setParkPlate] = useState('');
   const [parkLoc, setParkLoc] = useState('');
+  const [cpTo, setCpTo] = useState('');
+  const [cpWhen, setCpWhen] = useState('Tomorrow • 8:30 AM');
+  const [cpSeats, setCpSeats] = useState(2);
+  const [cpNote, setCpNote] = useState('');
+  const [awayDateDraft, setAwayDateDraft] = useState('');
 
   // Modals
   const [preApproveType, setPreApproveType] = useState<VisitorType | null>(null);
@@ -314,7 +324,28 @@ export const ResidentApp: React.FC = () => {
       <main className="mx-auto max-w-2xl px-4 pt-4">
         {/* HOME TAB */}
         {tab === 'home' && (
-          <div className="space-y-5">
+          <div className="space-y-4">
+            {/* LIVE SOCIETY STATUS BAR (Water • Power • Lifts A–E) */}
+            <SocietyStatusBar />
+
+            {/* AWAY / VACATION MODE ACTIVE BANNER */}
+            {state.flats.find((f) => f.flatNumber === myFlat)?.awayMode && (
+              <div className="flex items-center justify-between gap-2 rounded-2xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-xs text-indigo-900">
+                <span>
+                  <strong>Away / Vacation Mode ON</strong>
+                  {state.flats.find((f) => f.flatNumber === myFlat)?.awayUntil
+                    ? ` (until ${state.flats.find((f) => f.flatNumber === myFlat)?.awayUntil})`
+                    : ''}{' '}
+                  — Guards will double-check visitors &amp; hold parcels.
+                </span>
+                <button
+                  onClick={() => updateAwayMode(myFlat, false)}
+                  className="shrink-0 rounded-lg bg-indigo-700 px-2.5 py-1 text-[11px] font-bold text-white"
+                >
+                  I&apos;m Back
+                </button>
+              </div>
+            )}
             {/* LIVE GATE APPROVAL ALERT */}
             {pendingApprovals.map((v) => (
               <div
@@ -888,6 +919,119 @@ export const ResidentApp: React.FC = () => {
 
             {commSection === 'directory' && (
               <div className="space-y-4">
+                {/* Society Carpool Board */}
+                <div className="rounded-2xl border border-brand-200 bg-white p-4 shadow-soft">
+                  <div className="mb-2 flex items-center gap-2">
+                    <Car className="h-4 w-4 text-brand-700" />
+                    <h3 className="text-sm font-bold text-slate-900">Society Carpool Board</h3>
+                  </div>
+                  <p className="mb-3 text-[11px] text-slate-500">
+                    Share rides to office, metro or airport strictly with verified neighbours.
+                  </p>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!cpTo.trim()) return;
+                      addCarpool({
+                        postedByName: user.name,
+                        flatNumber: myFlat,
+                        from: state.settings.societyName,
+                        to: cpTo.trim(),
+                        whenText: cpWhen.trim() || 'Today',
+                        seatsTotal: Math.max(1, Number(cpSeats) || 2),
+                        note: cpNote.trim() || undefined
+                      });
+                      setCpTo('');
+                      setCpNote('');
+                    }}
+                    className="space-y-2 rounded-xl bg-slate-50 p-3"
+                  >
+                    <input
+                      required
+                      value={cpTo}
+                      onChange={(e) => setCpTo(e.target.value)}
+                      placeholder="Destination (e.g. BKC / Andheri / Airport)"
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                    />
+                    <div className="grid grid-cols-3 gap-2">
+                      <input
+                        value={cpWhen}
+                        onChange={(e) => setCpWhen(e.target.value)}
+                        placeholder="When?"
+                        className="col-span-2 rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                      />
+                      <input
+                        type="number"
+                        min={1}
+                        max={6}
+                        value={cpSeats}
+                        onChange={(e) => setCpSeats(Number(e.target.value) || 1)}
+                        placeholder="Seats"
+                        className="rounded-xl border border-slate-200 px-2.5 py-2 text-xs"
+                      />
+                    </div>
+                    <input
+                      value={cpNote}
+                      onChange={(e) => setCpNote(e.target.value)}
+                      placeholder="Note (e.g. Own car • fuel split ₹80)"
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                    />
+                    <button className="w-full rounded-xl bg-brand-700 py-2 text-xs font-bold text-white">
+                      + Post Carpool Ride
+                    </button>
+                  </form>
+
+                  <div className="mt-3 space-y-2">
+                    {state.carpools.map((r) => {
+                      const seatsLeft = Math.max(0, r.seatsTotal - r.seatsTakenByFlats.length);
+                      const joined = r.seatsTakenByFlats.includes(myFlat);
+                      const isMine = r.flatNumber === myFlat;
+                      return (
+                        <div key={r.id} className="rounded-xl border border-slate-200 bg-white p-3 text-xs">
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <p className="font-extrabold text-slate-900">
+                                {r.from} → {r.to}
+                              </p>
+                              <p className="text-[11px] text-slate-500">
+                                {r.whenText} • Flat {r.flatNumber} ({r.postedByName})
+                              </p>
+                              {r.note && <p className="mt-0.5 text-[11px] text-slate-600">{r.note}</p>}
+                            </div>
+                            <span className="shrink-0 rounded-full bg-brand-50 px-2 py-0.5 text-[10px] font-bold text-brand-800">
+                              {seatsLeft} left
+                            </span>
+                          </div>
+                          <div className="mt-2 flex items-center justify-between gap-2">
+                            <span className="text-[10px] text-slate-400">
+                              {r.seatsTakenByFlats.length > 0 ? `Joined: ${r.seatsTakenByFlats.join(', ')}` : 'No riders yet'}
+                            </span>
+                            {isMine ? (
+                              <button
+                                onClick={() => deleteCarpool(r.id)}
+                                className="rounded-lg bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700"
+                              >
+                                Remove
+                              </button>
+                            ) : (
+                              <button
+                                disabled={!joined && seatsLeft === 0}
+                                onClick={() => toggleJoinCarpool(r.id, myFlat)}
+                                className={cn(
+                                  'rounded-lg px-3 py-1 text-[11px] font-bold disabled:opacity-40',
+                                  joined ? 'bg-slate-200 text-slate-800' : 'bg-emerald-600 text-white'
+                                )}
+                              >
+                                {joined ? 'Leave Seat' : 'Reserve Seat'}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 {/* Report Wrong Parking */}
                 <form
                   onSubmit={(e) => {
@@ -1166,6 +1310,43 @@ export const ResidentApp: React.FC = () => {
                       ))}
                     </div>
                   </div>
+                  {/* Away / Vacation Mode */}
+                  <div className="mt-2.5 rounded-xl bg-slate-50 px-3 py-2.5 text-xs">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="text-[10px] font-semibold uppercase text-slate-400">Away / Vacation Mode</p>
+                        <p className="text-[11px] text-slate-600">
+                          {myFlatInfo.awayMode ? 'Active — Guards double-check visitors' : 'Off — Normal gate approvals'}
+                        </p>
+                      </div>
+                      <button
+                        onClick={() => updateAwayMode(myFlat, !myFlatInfo.awayMode, awayDateDraft)}
+                        className={cn(
+                          'rounded-full px-3.5 py-1.5 text-[11px] font-extrabold transition',
+                          myFlatInfo.awayMode ? 'bg-indigo-600 text-white' : 'bg-slate-200 text-slate-700'
+                        )}
+                      >
+                        {myFlatInfo.awayMode ? 'ON' : 'OFF'}
+                      </button>
+                    </div>
+                    {!myFlatInfo.awayMode && (
+                      <input
+                        type="date"
+                        value={awayDateDraft}
+                        onChange={(e) => setAwayDateDraft(e.target.value)}
+                        className="mt-2 w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px]"
+                        title="Optional return date"
+                      />
+                    )}
+                  </div>
+
+                  {/* Subtle reminder of Silent Duress feature */}
+                  <div className="mt-2.5 rounded-xl bg-slate-50 px-3 py-2 text-[10px] leading-relaxed text-slate-500">
+                    <strong className="text-slate-700">Hidden Safety Feature:</strong> During an incoming gate ring,
+                    press &amp; hold <strong>ALLOW IN</strong> for 1.5s to approve quietly while sending a{' '}
+                    <strong>Silent Duress</strong> alert to Security &amp; Admin.
+                  </div>
+
                   {myFlatInfo.medicalEmergencyNote && (
                     <div className="mt-2.5 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-800">
                       <strong>Medical / Emergency Note:</strong> {myFlatInfo.medicalEmergencyNote}
