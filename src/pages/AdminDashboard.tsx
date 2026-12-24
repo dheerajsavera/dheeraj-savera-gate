@@ -32,7 +32,7 @@ import type { ComplaintStatus, FlatDirectoryItem, HelpRole, NoticePriority, Soci
 import { isFirebaseConfigured } from '../lib/firebase';
 import { ThemeModal } from '../components/ThemeModal';
 
-type AdminTab = 'overview' | 'residents' | 'guards' | 'admins' | 'notices' | 'complaints' | 'billing' | 'vendors' | 'staff' | 'settings';
+type AdminTab = 'overview' | 'approvals' | 'residents' | 'guards' | 'admins' | 'notices' | 'complaints' | 'billing' | 'vendors' | 'staff' | 'settings';
 
 export const AdminDashboard: React.FC = () => {
   const {
@@ -178,7 +178,8 @@ export const AdminDashboard: React.FC = () => {
 
   const navItems: { id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }[] = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-    { id: 'residents', label: 'Flats & Residents', icon: Building2, badge: pendingRequests.length },
+    { id: 'approvals', label: 'Approvals', icon: CheckCircle2, badge: pendingRequests.length },
+    { id: 'residents', label: 'Flats & Residents', icon: Building2 },
     { id: 'guards', label: 'Security Guards', icon: Shield, badge: state.guards.length },
     { id: 'admins', label: 'Admins', icon: ShieldCheck, badge: state.admins.length },
     { id: 'notices', label: 'Notices & Polls', icon: Megaphone },
@@ -319,16 +320,20 @@ export const AdminDashboard: React.FC = () => {
 
             <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
               {[
-                { label: 'Active Flats', value: kpis.totalFlats, sub: `${state.flats.filter((f) => f.awayMode).length} on Vacation/Away`, color: 'text-slate-900' },
-                { label: 'Visitors Inside', value: kpis.insideVisitors, sub: `${kpis.pendingApprovals} waiting approval`, color: 'text-brand-700' },
-                { label: 'Staff On-Site', value: kpis.staffOnSite, sub: `of ${state.dailyHelp.length} daily help`, color: 'text-emerald-700' },
-                { label: 'Dues Collected', value: formatCurrency(kpis.collected), sub: `${kpis.pendingProofs} awaiting check`, color: 'text-sky-700' }
+                { label: 'Active Flats', value: kpis.totalFlats, sub: `${state.flats.filter((f) => f.awayMode).length} on Vacation/Away`, color: 'text-slate-900', go: 'residents' as AdminTab },
+                { label: 'Pending Approvals', value: pendingRequests.length, sub: 'New resident requests', color: pendingRequests.length > 0 ? 'text-amber-600' : 'text-slate-900', go: 'approvals' as AdminTab },
+                { label: 'Visitors Inside', value: kpis.insideVisitors, sub: `${kpis.pendingApprovals} waiting approval`, color: 'text-brand-700', go: 'overview' as AdminTab },
+                { label: 'Dues Collected', value: formatCurrency(kpis.collected), sub: `${kpis.pendingProofs} awaiting check`, color: 'text-sky-700', go: 'billing' as AdminTab }
               ].map((card) => (
-                <div key={card.label} className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-soft">
+                <button
+                  key={card.label}
+                  onClick={() => setTab(card.go)}
+                  className="rounded-2xl border border-slate-200/80 bg-white p-5 text-left shadow-soft transition hover:border-brand-300"
+                >
                   <p className="text-xs font-semibold text-slate-500">{card.label}</p>
                   <p className={cn('mt-2 text-3xl font-extrabold', card.color)}>{card.value}</p>
                   <p className="mt-1 text-[11px] text-slate-400">{card.sub}</p>
-                </div>
+                </button>
               ))}
             </div>
 
@@ -441,6 +446,96 @@ export const AdminDashboard: React.FC = () => {
                 )}
               </div>
             </div>
+          </div>
+        )}
+
+        {/* DEDICATED APPROVALS TAB (Always visible — live real-time resident requests!) */}
+        {tab === 'approvals' && (
+          <div className="space-y-5">
+            <div>
+              <h1 className="text-2xl font-extrabold text-slate-900">Resident Approvals</h1>
+              <p className="text-sm text-slate-500">
+                Real-time requests from residents who signed up for unregistered flats.
+              </p>
+            </div>
+
+            {pendingRequests.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center">
+                <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-500" />
+                <p className="mt-2 text-sm font-bold text-slate-800">No pending requests right now</p>
+                <p className="mt-1 text-xs text-slate-500">
+                  When a resident requests an unregistered flat, it appears here live in real time!
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {pendingRequests.map((req) => (
+                  <div
+                    key={req.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-amber-300 bg-amber-50 p-4 shadow-soft"
+                  >
+                    <div className="text-xs">
+                      <p className="text-sm font-extrabold text-slate-900">
+                        Flat {req.flatNumber} • {req.name}{' '}
+                        <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-slate-700 ring-1 ring-slate-200">
+                          {req.occupancy}
+                        </span>
+                      </p>
+                      <p className="mt-0.5 font-medium text-slate-700">
+                        {req.email} • {req.phone}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-slate-500">{formatRelativeTime(req.createdAt)}</p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        onClick={() => rejectAccessRequest(req.id)}
+                        className="rounded-xl bg-rose-50 px-3.5 py-2 text-xs font-bold text-rose-700 ring-1 ring-rose-200 hover:bg-rose-100"
+                      >
+                        Reject
+                      </button>
+                      <button
+                        onClick={() => approveAccessRequest(req.id, 'add_member')}
+                        className="rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-sky-700"
+                      >
+                        + Add to Family
+                      </button>
+                      <button
+                        onClick={() => approveAccessRequest(req.id, 'replace')}
+                        className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700"
+                      >
+                        Approve
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {state.accessRequests.filter((r) => r.status !== 'pending').length > 0 && (
+              <div className="space-y-2">
+                <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">Past Decisions</h2>
+                {state.accessRequests
+                  .filter((r) => r.status !== 'pending')
+                  .map((req) => (
+                    <div
+                      key={req.id}
+                      className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs"
+                    >
+                      <span>
+                        <strong>Flat {req.flatNumber}</strong> — {req.name} ({req.email})
+                      </span>
+                      <span
+                        className={cn(
+                          'rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase',
+                          req.status === 'approved' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
+                        )}
+                      >
+                        {req.status}
+                      </span>
+                    </div>
+                  ))}
+              </div>
+            )}
           </div>
         )}
 

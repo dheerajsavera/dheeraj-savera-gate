@@ -40,22 +40,64 @@ import {
   showLocalBrowserNotification
 } from '../lib/firebase';
 import { APP_CONFIG } from '../config/app';
-import { collection, deleteDoc, doc, onSnapshot, query, setDoc, updateDoc, where } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDoc, getDocs, onSnapshot, query, setDoc, updateDoc, where } from 'firebase/firestore';
 
 const STORAGE_KEY = 'dheeraj_savera_state_v7';
 const CHANNEL_NAME = 'dheeraj_savera_realtime_sync';
 const SOCIETY_PATH = `societies/${APP_CONFIG.societyId}`;
 
-async function syncDocToFirestore(colName: string, id: string, data: object): Promise<void> {
+function isRealRegisteredEmail(email?: string): boolean {
+  const e = (email || '').trim().toLowerCase();
+  return Boolean(e && e.includes('@') && !e.endsWith('@dheerajsavera.local') && !e.endsWith('@resident.local'));
+}
+
+function computeOccupiedFlatNumbers(flats: FlatDirectoryItem[]): string[] {
+  return Array.from(
+    new Set(
+      flats
+        .filter((f) => {
+          if (f.occupancy === 'Vacant') return false;
+          const all = [f.email, ...(f.memberEmails || [])];
+          return all.some((em) => isRealRegisteredEmail(em));
+        })
+        .map((f) => f.flatNumber.toUpperCase())
+    )
+  ).sort();
+}
+
+async function syncOccupiedFlatsList(flats: FlatDirectoryItem[]): Promise<void> {
   if (!isFirebaseConfigured) return;
   try {
     const { db } = getFirebaseServices();
     if (!db) return;
+    await setDoc(doc(db, SOCIETY_PATH, 'meta', 'occupiedFlats'), {
+      list: computeOccupiedFlatNumbers(flats),
+      updatedAt: Date.now()
+    });
+  } catch (err) {
+    console.warn('occupiedFlats sync error:', err);
+  }
+}
+
+async function syncDocToFirestore(
+  colName: string,
+  id: string,
+  data: object,
+  onError?: (msg: string) => void
+): Promise<boolean> {
+  if (!isFirebaseConfigured) return true;
+  try {
+    const { db } = getFirebaseServices();
+    if (!db) return false;
     // Strip undefined values (Firestore rejects undefined fields)
     const clean = JSON.parse(JSON.stringify(data));
     await setDoc(doc(db, SOCIETY_PATH, colName, id), clean, { merge: true });
+    return true;
   } catch (err) {
-    console.warn('Firestore sync error:', err);
+    const message = err instanceof Error ? err.message : 'Cloud sync failed';
+    console.warn('Firestore sync error:', colName, id, message);
+    onError?.(`Cloud save failed (${colName}): ${message}`);
+    return false;
   }
 }
 
@@ -94,6 +136,7 @@ interface StoreContextValue {
   authLoading: boolean;
   emailUnverified: string | null;
   unauthorizedEmail: string | null;
+  occupiedFlats: string[];
   checkVerificationNow: () => Promise<void>;
   loginAsRole: (role: UserRole) => void;
   loginAsUser: (userId: string) => void;
@@ -209,6 +252,9 @@ function loadState(): AppState {
 export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [state, setState] = useState<AppState>(loadState);
   const [authLoading, setAuthLoading] = useState<boolean>(isFirebaseConfigured);
+  const [roleResolvedFor, setRoleResolvedFor] = useState<string | null>(null);
+  const [resolvedRole, setResolvedRole] = useState<UserRole | null>(null);
+  const [occupiedFlats, setOccupiedFlats] = useState<string[]>([]);
   const [emailUnverified, setEmailUnverified] = useState<string | null>(null);
   const [unauthorizedEmail, setUnauthorizedEmail] = useState<string | null>(null);
   const [firebaseEmail, setFirebaseEmail] = useState<string | null>(null);
@@ -293,7 +339,125 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
   }, [showToast]);
 
-  // Live Firebase Firestore real-time listeners (strictly scoped by role so rules never leak other flats!)
+  // Step 1: Deterministic direct Firestore role lookup (fixes login race condition completely!)
+  useEffect(() => {
+    if (!isFirebaseConfigured || !firebaseEmail) {
+      setRoleResolvedFor(null);
+      setResolvedRole(null);
+      return;
+    }
+
+    let cancelled = false;
+    const emailLower = firebaseEmail.toLowerCase();
+
+    const lookupRole = async () => {
+      const { db } = getFirebaseServices();
+      if (!db) {
+        if (!cancelled) {
+          setResolvedRole(null);
+          setRoleResolvedFor(emailLower);
+          setAuthLoading(false);
+        }
+        return;
+      }
+
+      try {
+        // 1. Main Super Admin
+        if (APP_CONFIG.superAdminEmails.map((e) => e.toLowerCase()).includes(emailLower)) {
+          if (!cancelled) {
+            setResolvedRole('admin');
+            setRoleResolvedFor(emailLower);
+            setAuthLoading(false);
+          }
+          return;
+        }
+
+        // 2. Co-Admin (direct doc lookup by lowercase email)
+        const adminSnap = await getDoc(doc(db, SOCIETY_PATH, 'admins', emailLower)).catch(() => null);
+        if (adminSnap?.exists() && (adminSnap.data() as AdminProfile).active !== false) {
+          const coAdmin = adminSnap.data() as AdminProfile;
+          if (!cancelled) {
+            setState((prev) => ({
+              ...prev,
+              admins: [coAdmin, ...prev.admins.filter((a) => a.email.toLowerCase() !== emailLower)]
+            }));
+            setResolvedRole('admin');
+            setRoleResolvedFor(emailLower);
+            setAuthLoading(false);
+          }
+          return;
+        }
+
+        // 3. Guard lookup
+        const guardSnap = await getDocs(
+          query(collection(db, SOCIETY_PATH, 'guards'), where('email', '==', emailLower))
+        ).catch(() => null);
+        const activeGuard = guardSnap?.docs
+          .map((d) => d.data() as GuardProfile)
+          .find((g) => g.active !== false);
+        if (activeGuard) {
+          if (!cancelled) {
+            setState((prev) => ({
+              ...prev,
+              guards: [activeGuard, ...prev.guards.filter((g) => g.email.toLowerCase() !== emailLower)]
+            }));
+            setResolvedRole('guard');
+            setRoleResolvedFor(emailLower);
+            setAuthLoading(false);
+          }
+          return;
+        }
+
+        // 4. Flat Resident lookup — run BOTH primary `email` AND `memberEmails` array queries!
+        const [byPrimary, byMember] = await Promise.all([
+          getDocs(query(collection(db, SOCIETY_PATH, 'flats'), where('email', '==', emailLower))).catch(() => null),
+          getDocs(query(collection(db, SOCIETY_PATH, 'flats'), where('memberEmails', 'array-contains', emailLower))).catch(
+            () => null
+          )
+        ]);
+
+        const matchedMap = new Map<string, FlatDirectoryItem>();
+        for (const snap of [byPrimary, byMember]) {
+          snap?.docs.forEach((d) => {
+            const f = d.data() as FlatDirectoryItem;
+            if (f.flatNumber && f.occupancy !== 'Vacant') matchedMap.set(f.flatNumber, f);
+          });
+        }
+
+        if (matchedMap.size > 0) {
+          const matchedFlats = Array.from(matchedMap.values());
+          if (!cancelled) {
+            setState((prev) => ({ ...prev, flats: matchedFlats }));
+            setResolvedRole('resident');
+            setRoleResolvedFor(emailLower);
+            setAuthLoading(false);
+          }
+          return;
+        }
+
+        // 5. Truly unregistered email -> keep waiting in realtime & show unregistered flat selector
+        if (!cancelled) {
+          setResolvedRole(null);
+          setRoleResolvedFor(emailLower);
+          setAuthLoading(false);
+        }
+      } catch (err) {
+        console.warn('Role lookup error:', err);
+        if (!cancelled) {
+          setResolvedRole(null);
+          setRoleResolvedFor(emailLower);
+          setAuthLoading(false);
+        }
+      }
+    };
+
+    lookupRole();
+    return () => {
+      cancelled = true;
+    };
+  }, [firebaseEmail]);
+
+  // Step 2: Live Firebase Firestore real-time listeners (re-binds accurately once resolvedRole is known!)
   useEffect(() => {
     if (!isFirebaseConfigured || !firebaseEmail) return;
     const { db } = getFirebaseServices();
@@ -301,8 +465,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
     const emailLower = firebaseEmail.toLowerCase();
     const isSuper = APP_CONFIG.superAdminEmails.map((e) => e.toLowerCase()).includes(emailLower);
-    const isCoAdminLocal = state.admins.some((a) => a.active && a.email.toLowerCase() === emailLower);
-    const isAdmin = isSuper || isCoAdminLocal;
+    const isAdmin = isSuper || resolvedRole === 'admin';
 
     const bindCollection = <T extends { id?: string; flatNumber?: string }>(
       colName: string,
@@ -330,19 +493,30 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       );
     };
 
-    // Privacy-critical collections: Admin reads all; residents query strictly their own email (husband/wife via array-contains!)
-    const flatsSource = isAdmin
-      ? collection(db, SOCIETY_PATH, 'flats')
-      : query(collection(db, SOCIETY_PATH, 'flats'), where('memberEmails', 'array-contains', emailLower));
-    const guardsSource = isAdmin
-      ? collection(db, SOCIETY_PATH, 'guards')
-      : query(collection(db, SOCIETY_PATH, 'guards'), where('email', '==', emailLower));
     const reqSource = isAdmin
       ? collection(db, SOCIETY_PATH, 'accessRequests')
       : query(collection(db, SOCIETY_PATH, 'accessRequests'), where('email', '==', emailLower));
+    const guardsSource = isAdmin
+      ? collection(db, SOCIETY_PATH, 'guards')
+      : query(collection(db, SOCIETY_PATH, 'guards'), where('email', '==', emailLower));
     const adminsSource = isAdmin
       ? collection(db, SOCIETY_PATH, 'admins')
       : doc(db, SOCIETY_PATH, 'admins', emailLower);
+
+    // Privacy-safe flat listeners: Admin gets ALL; non-admin listens to BOTH `email` and `memberEmails`!
+    let flatByPrimary: FlatDirectoryItem[] = [];
+    let flatByMember: FlatDirectoryItem[] = [];
+    const mergeResidentFlats = () => {
+      const m = new Map<string, FlatDirectoryItem>();
+      [...flatByPrimary, ...flatByMember].forEach((f) => {
+        if (f.flatNumber && f.occupancy !== 'Vacant') m.set(f.flatNumber, f);
+      });
+      const list = Array.from(m.values());
+      if (list.length > 0) {
+        setState((prev) => ({ ...prev, flats: list }));
+        setResolvedRole((prev) => (prev === 'admin' || prev === 'guard' ? prev : 'resident'));
+      }
+    };
 
     const unsubs = [
       bindCollection<VisitorEntry>('visitors', 'visitors', true),
@@ -359,20 +533,58 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       bindCollection<CarpoolRide>('carpools', 'carpools', true),
       bindCollection<SocietyUtilityStatus>('utilityStatuses', 'utilityStatuses'),
       bindCollection<SOSAlert>('sosAlerts', 'sosAlerts', true),
+      // Privacy-safe occupied flats list (only flat numbers — used to hide registered flats on self-request!)
       onSnapshot(
-        flatsSource,
+        doc(db, SOCIETY_PATH, 'meta', 'occupiedFlats'),
         (snap) => {
-          if (isAdmin && snap.empty) return;
-          const rows = snap.docs.map((d) => d.data() as FlatDirectoryItem);
-          setState((prev) => ({ ...prev, flats: isAdmin ? rows : rows }));
+          if (snap.exists()) {
+            const list = (snap.data()?.list as string[]) || [];
+            setOccupiedFlats(list);
+          }
         },
         () => {}
       ),
+      ...(isAdmin
+        ? [
+            onSnapshot(
+              collection(db, SOCIETY_PATH, 'flats'),
+              (snap) => {
+                if (snap.empty) return;
+                const rows = snap.docs.map((d) => d.data() as FlatDirectoryItem);
+                rows.sort((a, b) => a.flatNumber.localeCompare(b.flatNumber));
+                setState((prev) => ({ ...prev, flats: rows }));
+                setOccupiedFlats(computeOccupiedFlatNumbers(rows));
+              },
+              () => {}
+            )
+          ]
+        : [
+            onSnapshot(
+              query(collection(db, SOCIETY_PATH, 'flats'), where('email', '==', emailLower)),
+              (snap) => {
+                flatByPrimary = snap.docs.map((d) => d.data() as FlatDirectoryItem);
+                mergeResidentFlats();
+              },
+              () => {}
+            ),
+            onSnapshot(
+              query(collection(db, SOCIETY_PATH, 'flats'), where('memberEmails', 'array-contains', emailLower)),
+              (snap) => {
+                flatByMember = snap.docs.map((d) => d.data() as FlatDirectoryItem);
+                mergeResidentFlats();
+              },
+              () => {}
+            )
+          ]),
       onSnapshot(
         guardsSource,
         (snap) => {
           if (isAdmin && snap.empty) return;
-          setState((prev) => ({ ...prev, guards: snap.docs.map((d) => d.data() as GuardProfile) }));
+          const rows = snap.docs.map((d) => d.data() as GuardProfile);
+          setState((prev) => ({ ...prev, guards: rows }));
+          if (!isAdmin && rows.some((g) => g.active !== false)) {
+            setResolvedRole('guard');
+          }
         },
         () => {}
       ),
@@ -400,10 +612,13 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             (snap) => {
               if (!snap.exists()) return;
               const row = snap.data() as AdminProfile;
-              setState((prev) => ({
-                ...prev,
-                admins: [row, ...prev.admins.filter((a) => a.email.toLowerCase() !== row.email.toLowerCase())]
-              }));
+              if (row.active !== false) {
+                setState((prev) => ({
+                  ...prev,
+                  admins: [row, ...prev.admins.filter((a) => a.email.toLowerCase() !== row.email.toLowerCase())]
+                }));
+                setResolvedRole('admin');
+              }
             },
             () => {}
           ),
@@ -424,7 +639,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [firebaseEmail]);
+  }, [firebaseEmail, resolvedRole]);
 
   // Listen to real Firebase Auth state + enforce emailVerified === true (stops fake-password squatting!)
   useEffect(() => {
@@ -439,6 +654,8 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (!fbUser || !fbUser.email) {
         setFirebaseEmail(null);
         setFirebaseUid(null);
+        setRoleResolvedFor(null);
+        setResolvedRole(null);
         setEmailUnverified(null);
         setUnauthorizedEmail(null);
         setState((prev) => ({ ...prev, currentUser: null }));
@@ -449,16 +666,19 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (!fbUser.emailVerified) {
         setEmailUnverified(fbUser.email.toLowerCase());
         setFirebaseEmail(null);
+        setRoleResolvedFor(null);
+        setResolvedRole(null);
         setUnauthorizedEmail(null);
         setState((prev) => ({ ...prev, currentUser: null }));
         setAuthLoading(false);
         return;
       }
 
+      setAuthLoading(true);
       setEmailUnverified(null);
+      setUnauthorizedEmail(null);
       setFirebaseEmail(fbUser.email.toLowerCase());
       setFirebaseUid(fbUser.uid);
-      setAuthLoading(false);
     });
 
     return () => unsub();
@@ -480,11 +700,12 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   }, [showToast]);
 
-  // Strict Role Resolution: Super Admin > Co-Admin > Guard > Resident (primary OR spouse/family email!) > Blocked
+  // Strict Role Resolution: ONLY runs AFTER Firestore lookup finishes (roleResolvedFor === emailLower)!
   useEffect(() => {
     if (!isFirebaseConfigured || !firebaseEmail) return;
-
     const emailLower = firebaseEmail.toLowerCase();
+    if (roleResolvedFor !== emailLower) return;
+
     const isSuper = APP_CONFIG.superAdminEmails.map((e) => e.toLowerCase()).includes(emailLower);
 
     if (isSuper) {
@@ -574,7 +795,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     // Signed in via Firebase, but NOT registered by Admin yet -> strictly deny access!
     setUnauthorizedEmail(firebaseEmail);
     setState((prev) => ({ ...prev, currentUser: null }));
-  }, [firebaseEmail, firebaseUid, state.flats, state.guards, state.admins]);
+  }, [firebaseEmail, firebaseUid, roleResolvedFor, state.flats, state.guards, state.admins]);
 
   // Also persist on login/logout without overwriting other tabs' active user
   const updateLocalCurrentUser = useCallback((user: UserProfile | null) => {
@@ -1345,12 +1566,16 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         email: primary || members[0] || '',
         memberEmails: members
       };
-      commit((prev) => ({
-        ...prev,
-        flats: [normalized, ...prev.flats.filter((f) => f.flatNumber !== normalized.flatNumber)]
-      }));
-      syncDocToFirestore('flats', normalized.flatNumber, normalized);
-      showToast(`Flat ${normalized.flatNumber} saved`, 'success');
+      let nextFlats: FlatDirectoryItem[] = [];
+      commit((prev) => {
+        nextFlats = [normalized, ...prev.flats.filter((f) => f.flatNumber !== normalized.flatNumber)];
+        return { ...prev, flats: nextFlats };
+      });
+      setOccupiedFlats(computeOccupiedFlatNumbers(nextFlats));
+      syncDocToFirestore('flats', normalized.flatNumber, normalized, (msg) => showToast(msg, 'alert')).then((ok) => {
+        if (ok) showToast(`Flat ${normalized.flatNumber} saved online ✓`, 'success');
+      });
+      syncOccupiedFlatsList(nextFlats);
     },
     [commit, showToast]
   );
@@ -1358,9 +1583,9 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const updateFlat = useCallback(
     (flatNumber: string, partial: Partial<FlatDirectoryItem>) => {
       let updated: FlatDirectoryItem | undefined;
-      commit((prev) => ({
-        ...prev,
-        flats: prev.flats.map((f) => {
+      let nextFlats: FlatDirectoryItem[] = [];
+      commit((prev) => {
+        nextFlats = prev.flats.map((f) => {
           if (f.flatNumber !== flatNumber) return f;
           const primary = (partial.email ?? f.email).trim().toLowerCase();
           const rawMembers = partial.memberEmails ?? f.memberEmails ?? [];
@@ -1374,10 +1599,16 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             memberEmails: members
           };
           return updated;
-        })
-      }));
-      if (updated) syncDocToFirestore('flats', flatNumber, updated);
-      showToast(`Updated Flat ${flatNumber}`, 'success');
+        });
+        return { ...prev, flats: nextFlats };
+      });
+      setOccupiedFlats(computeOccupiedFlatNumbers(nextFlats));
+      if (updated) {
+        syncDocToFirestore('flats', flatNumber, updated, (msg) => showToast(msg, 'alert')).then((ok) => {
+          if (ok) showToast(`Flat ${flatNumber} updated online ✓`, 'success');
+        });
+        syncOccupiedFlatsList(nextFlats);
+      }
     },
     [commit, showToast]
   );
@@ -1409,7 +1640,13 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }
         return { ...prev, flats: Array.from(byFlat.values()).sort((a, b) => a.flatNumber.localeCompare(b.flatNumber)) };
       });
-      await Promise.all(mergedList.map((f) => syncDocToFirestore('flats', f.flatNumber, f)));
+      await Promise.all(
+        mergedList.map((f) => syncDocToFirestore('flats', f.flatNumber, f, (msg) => showToast(msg, 'alert')))
+      );
+      setOccupiedFlats((prev) =>
+        Array.from(new Set([...prev, ...computeOccupiedFlatNumbers(mergedList)])).sort()
+      );
+      syncOccupiedFlatsList([...state.flats, ...mergedList]);
       showToast(`Imported ${mergedList.length} flats from spreadsheet!`, 'success');
       return mergedList.length;
     },
@@ -1449,7 +1686,12 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           return updated;
         })
       }));
-      if (updated) syncDocToFirestore('flats', flatNumber, updated);
+      if (updated) {
+        syncDocToFirestore('flats', flatNumber, updated, (msg) => showToast(msg, 'alert'));
+        const nextFlats = state.flats.map((f) => (f.flatNumber === flatNumber ? updated! : f));
+        setOccupiedFlats(computeOccupiedFlatNumbers(nextFlats));
+        syncOccupiedFlatsList(nextFlats);
+      }
       showToast(`Flat ${flatNumber} vacated & all previous logins revoked`, 'info');
     },
     [commit, showToast]
@@ -1469,8 +1711,9 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         ...prev,
         accessRequests: [req, ...prev.accessRequests.filter((r) => r.email !== req.email)]
       }));
-      syncDocToFirestore('accessRequests', req.id, req);
-      showToast('Access request sent to Dheeraj Savera Admin!', 'success');
+      syncDocToFirestore('accessRequests', req.id, req, (msg) => showToast(msg, 'alert')).then((ok) => {
+        if (ok) showToast('Access request sent to Dheeraj Savera Admin!', 'success');
+      });
     },
     [commit, showToast]
   );
@@ -1545,7 +1788,12 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         };
       });
 
-      if (updatedFlat) syncDocToFirestore('flats', req.flatNumber, updatedFlat);
+      if (updatedFlat) {
+        syncDocToFirestore('flats', req.flatNumber, updatedFlat, (msg) => showToast(msg, 'alert'));
+        const nextFlats = [updatedFlat, ...state.flats.filter((f) => f.flatNumber !== req.flatNumber)];
+        setOccupiedFlats(computeOccupiedFlatNumbers(nextFlats));
+        syncOccupiedFlatsList(nextFlats);
+      }
       syncDocToFirestore('accessRequests', requestId, { status: 'approved' });
       showToast(
         mode === 'add_member'
@@ -1652,6 +1900,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         ...state.admins.map((a) => syncDocToFirestore('admins', a.email.toLowerCase(), a)),
         ...state.vendors.map((v) => syncDocToFirestore('vendors', v.id, v)),
         ...state.utilityStatuses.map((u) => syncDocToFirestore('utilityStatuses', u.id, u)),
+        syncOccupiedFlatsList(state.flats),
         syncDocToFirestore('meta', 'settings', state.settings)
       ]);
       showToast(`Synced ${state.flats.length} flats, ${state.guards.length} guards & ${state.admins.length} admins!`, 'success');
@@ -1745,6 +1994,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         authLoading,
         emailUnverified,
         unauthorizedEmail,
+        occupiedFlats,
         checkVerificationNow,
         loginAsRole,
         loginAsUser,

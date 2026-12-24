@@ -34,6 +34,7 @@ export const AuthScreen: React.FC = () => {
     authLoading,
     emailUnverified,
     unauthorizedEmail,
+    occupiedFlats,
     checkVerificationNow,
     submitAccessRequest,
     state,
@@ -161,12 +162,14 @@ export const AuthScreen: React.FC = () => {
     );
   }
 
-  // Signed in with verified email NOT added by Society Admin yet -> allow submitting Request for Admin approval!
+  // Signed in with verified email NOT added by Society Admin yet -> ONLY allow selecting unregistered flats!
   if (unauthorizedEmail) {
     const existingReq = state.accessRequests.find(
       (r) => r.email.toLowerCase() === unauthorizedEmail.toLowerCase() && r.status === 'pending'
     );
     const chosenFlat = buildFlatNumber(reqTower, reqFloor, reqUnit);
+    const occupiedSet = new Set(occupiedFlats.map((f) => f.toUpperCase()));
+    const isChosenTaken = occupiedSet.has(chosenFlat.toUpperCase());
 
     return (
       <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-slate-50 to-teal-50/40 p-4">
@@ -184,14 +187,14 @@ export const AuthScreen: React.FC = () => {
           {existingReq ? (
             <div className="mt-4 rounded-2xl bg-emerald-50 p-4 text-center text-xs leading-relaxed text-emerald-900">
               Your request for <strong>Flat {existingReq.flatNumber}</strong> ({existingReq.name} •{' '}
-              {existingReq.occupancy}) has been sent to <strong>{state.settings.societyName} Admin</strong>. Once
-              approved, this screen will automatically unlock your flat!
+              {existingReq.occupancy}) has been sent live to <strong>{state.settings.societyName} Admin</strong>. Once
+              approved, this screen will unlock your flat automatically!
             </div>
           ) : (
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!reqName.trim() || !reqPhone.trim()) return;
+                if (!reqName.trim() || !reqPhone.trim() || isChosenTaken) return;
                 submitAccessRequest({
                   flatNumber: chosenFlat,
                   tower: reqTower,
@@ -203,6 +206,10 @@ export const AuthScreen: React.FC = () => {
               }}
               className="mt-4 space-y-3"
             >
+              <p className="rounded-xl bg-slate-50 p-2.5 text-[11px] leading-relaxed text-slate-600">
+                Only <strong>unregistered flats</strong> can be requested here. If your spouse/family is already
+                registered on your flat, ask the Admin to add your email to their flat.
+              </p>
               <div className="grid grid-cols-3 gap-2">
                 <div>
                   <label className="mb-1 block text-[11px] font-semibold text-slate-600">Tower</label>
@@ -239,15 +246,25 @@ export const AuthScreen: React.FC = () => {
                     onChange={(e) => setReqUnit(Number(e.target.value))}
                     className="w-full rounded-xl border border-slate-200 bg-white px-2 py-2 text-xs font-bold"
                   >
-                    {getUnitsForFloor(reqTower, state.settings.towerFlatsPerFloor).map((u) => (
-                      <option key={u} value={u}>
-                        {reqFloor}
-                        {String(u).padStart(2, '0')}
-                      </option>
-                    ))}
+                    {getUnitsForFloor(reqTower, state.settings.towerFlatsPerFloor).map((u) => {
+                      const num = buildFlatNumber(reqTower, reqFloor, u);
+                      const taken = occupiedSet.has(num.toUpperCase());
+                      return (
+                        <option key={u} value={u} disabled={taken}>
+                          {reqFloor}
+                          {String(u).padStart(2, '0')}
+                          {taken ? ' (Registered)' : ''}
+                        </option>
+                      );
+                    })}
                   </select>
                 </div>
               </div>
+              {isChosenTaken && (
+                <div className="rounded-xl bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-800">
+                  Flat {chosenFlat} is already registered. Pick another unregistered flat or ask Admin to add your email.
+                </div>
+              )}
               <input
                 required
                 value={reqName}
@@ -274,9 +291,10 @@ export const AuthScreen: React.FC = () => {
               </div>
               <button
                 type="submit"
-                className="w-full rounded-2xl bg-brand-700 px-4 py-3 text-sm font-bold text-white hover:bg-brand-800"
+                disabled={isChosenTaken}
+                className="w-full rounded-2xl bg-brand-700 px-4 py-3 text-sm font-bold text-white hover:bg-brand-800 disabled:opacity-50"
               >
-                Send Request for Flat {chosenFlat}
+                {isChosenTaken ? `Flat ${chosenFlat} Already Registered` : `Send Request for Flat ${chosenFlat}`}
               </button>
             </form>
           )}
