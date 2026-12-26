@@ -43,7 +43,7 @@ import {
   showLocalBrowserNotification
 } from '../lib/firebase';
 import { APP_CONFIG } from '../config/app';
-import { collection, deleteDoc, doc, getDoc, getDocs, limit, onSnapshot, query, setDoc, updateDoc, where } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDoc, getDocs, limit, onSnapshot, orderBy, query, setDoc, updateDoc, where } from 'firebase/firestore';
 
 const STORAGE_KEY = 'dheeraj_savera_state_v7';
 const CHANNEL_NAME = 'dheeraj_savera_realtime_sync';
@@ -269,6 +269,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [unauthorizedEmail, setUnauthorizedEmail] = useState<string | null>(null);
   const [firebaseEmail, setFirebaseEmail] = useState<string | null>(null);
   const [firebaseUid, setFirebaseUid] = useState<string | null>(null);
+  const [syncTick, setSyncTick] = useState<number>(0);
   const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' | 'alert' } | null>(null);
   const channelRef = useRef<BroadcastChannel | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -467,12 +468,30 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
   }, [firebaseEmail]);
 
-  // Step 2: Live Firebase Firestore real-time listeners (re-binds accurately once resolvedRole is known!)
+  // Keep real-time Firestore listeners alive when returning from iPhone background / offline -> online
+  useEffect(() => {
+    if (!isFirebaseConfigured || !firebaseEmail) return;
+    const reconnect = () => {
+      if (document.visibilityState === 'visible') {
+        setSyncTick((n) => n + 1);
+      }
+    };
+    const onOnline = () => setSyncTick((n) => n + 1);
+    document.addEventListener('visibilitychange', reconnect);
+    window.addEventListener('online', onOnline);
+    return () => {
+      document.removeEventListener('visibilitychange', reconnect);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [firebaseEmail]);
+
+  // Step 2: Live Firebase Firestore real-time listeners (auto-reconnecting, never silently dies!)
   useEffect(() => {
     if (!isFirebaseConfigured || !firebaseEmail) return;
     const { db } = getFirebaseServices();
     if (!db) return;
 
+    const retryTimers: number[] = [];
     const emailLower = firebaseEmail.toLowerCase();
     const isSuper = APP_CONFIG.superAdminEmails.map((e) => e.toLowerCase()).includes(emailLower);
     const isAdmin = isSuper || resolvedRole === 'admin';
@@ -487,35 +506,79 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         'visitors' | 'dailyHelp' | 'notices' | 'polls' | 'complaints' | 'bookings' | 'bills' | 'expenses' | 'parcels' | 'vendors' | 'parkingAlerts' | 'communityPosts' | 'carpools' | 'utilityStatuses' | 'sosAlerts'
       >,
       sortByCreated = false,
-      opts?: { flatOnly?: boolean; maxDocs?: number }
+      opts?: { flatOnly?: boolean; maxDocs?: number; keepSeedWhenEmpty?: boolean }
     ) => {
       const base = collection(db, SOCIETY_PATH, colName);
       let source = query(base);
       if (opts?.flatOnly && residentFlat) {
-        // Note: no orderBy with where() so zero composite Firestore index is required!
+        // No orderBy with where() so zero composite Firestore index is required!
         source = opts.maxDocs
           ? query(base, where('flatNumber', '==', residentFlat), limit(opts.maxDocs))
           : query(base, where('flatNumber', '==', residentFlat));
+      } else if (sortByCreated && opts?.maxDocs) {
+        // Single-field orderBy guarantees newest docs are always fetched live (no composite index needed!)
+        source = query(base, orderBy('createdAt', 'desc'), limit(opts.maxDocs));
       } else if (opts?.maxDocs) {
         source = query(base, limit(opts.maxDocs));
       }
 
-      return onSnapshot(
-        source,
-        (snap) => {
-          if (snap.empty) return;
-          const rows = snap.docs.map((d) => d.data() as T);
-          if (sortByCreated) {
-            rows.sort(
-              (a, b) =>
-                ((b as unknown as { createdAt?: number }).createdAt || 0) -
-                ((a as unknown as { createdAt?: number }).createdAt || 0)
-            );
+      let activeUnsub: (() => void) | null = null;
+      let stopped = false;
+
+      const subscribe = () => {
+        if (stopped) return;
+        let firstLoad = true;
+        activeUnsub = onSnapshot(
+          source,
+          (snap) => {
+            if (snap.empty && opts?.keepSeedWhenEmpty) {
+              firstLoad = false;
+              return;
+            }
+            const rows = snap.docs.map((d) => d.data() as T);
+            if (sortByCreated) {
+              rows.sort(
+                (a, b) =>
+                  ((b as unknown as { createdAt?: number }).createdAt || 0) -
+                  ((a as unknown as { createdAt?: number }).createdAt || 0)
+              );
+            }
+            // Live alert toast + chime when a NEW broadcast or SOS arrives while app is open!
+            if (!firstLoad && snap.docChanges().some((c) => c.type === 'added')) {
+              if (key === 'communityPosts') {
+                const newest = rows[0] as unknown as CommunityPost | undefined;
+                if (newest && newest.authorEmail !== emailLower) {
+                  playAlertSound('gate');
+                  haptic('warning');
+                  showToast(`New post from ${newest.authorFlat}: ${newest.category}`, 'info');
+                }
+              } else if (key === 'sosAlerts' && (isAdmin || resolvedRole === 'guard')) {
+                const newest = rows[0] as unknown as SOSAlert | undefined;
+                if (newest && newest.status === 'active') {
+                  playAlertSound('sos');
+                  haptic('error');
+                  showToast(`SOS ALERT from Flat ${newest.flatNumber}!`, 'alert');
+                }
+              }
+            }
+            firstLoad = false;
+            setState((prev) => ({ ...prev, [key]: rows }));
+          },
+          (err) => {
+            console.warn(`Live listener error on ${colName}, retrying…`, err.message);
+            if (!stopped) {
+              const id = window.setTimeout(subscribe, 4000);
+              retryTimers.push(id);
+            }
           }
-          setState((prev) => ({ ...prev, [key]: rows }));
-        },
-        () => {}
-      );
+        );
+      };
+
+      subscribe();
+      return () => {
+        stopped = true;
+        activeUnsub?.();
+      };
     };
 
     const reqSource = isAdmin
@@ -545,21 +608,21 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
     const unsubs = [
       // Read-optimized subscriptions (residents fetch ONLY their own flat; capped limits keep Spark $0!)
-      bindCollection<VisitorEntry>('visitors', 'visitors', true, { flatOnly: isResident, maxDocs: isResident ? 40 : 120 }),
-      bindCollection<DailyHelp>('dailyHelp', 'dailyHelp'),
-      bindCollection<Notice>('notices', 'notices', true, { maxDocs: 30 }),
-      bindCollection<Poll>('polls', 'polls', true, { maxDocs: 20 }),
-      bindCollection<Complaint>('complaints', 'complaints', true, { flatOnly: isResident, maxDocs: isResident ? 25 : 80 }),
-      bindCollection<AmenityBooking>('bookings', 'bookings', true, { flatOnly: isResident, maxDocs: isResident ? 25 : 80 }),
-      bindCollection<MaintenanceBill>('bills', 'bills', false, { flatOnly: isResident, maxDocs: isResident ? 24 : 200 }),
-      ...(isAdmin ? [bindCollection<SocietyExpense>('expenses', 'expenses', true, { maxDocs: 100 })] : []),
-      bindCollection<ParcelEntry>('parcels', 'parcels', true, { flatOnly: isResident, maxDocs: isResident ? 25 : 80 }),
-      bindCollection<VendorContact>('vendors', 'vendors'),
-      bindCollection<ParkingAlert>('parkingAlerts', 'parkingAlerts', true, { maxDocs: 30 }),
-      bindCollection<CommunityPost>('communityPosts', 'communityPosts', true, { maxDocs: 40 }),
-      bindCollection<CarpoolRide>('carpools', 'carpools', true, { maxDocs: 30 }),
-      bindCollection<SocietyUtilityStatus>('utilityStatuses', 'utilityStatuses'),
-      bindCollection<SOSAlert>('sosAlerts', 'sosAlerts', true, { maxDocs: 25 }),
+      bindCollection<VisitorEntry>('visitors', 'visitors', true, { flatOnly: isResident, maxDocs: isResident ? 40 : 120, keepSeedWhenEmpty: false }),
+      bindCollection<DailyHelp>('dailyHelp', 'dailyHelp', false, { keepSeedWhenEmpty: true }),
+      bindCollection<Notice>('notices', 'notices', true, { maxDocs: 30, keepSeedWhenEmpty: true }),
+      bindCollection<Poll>('polls', 'polls', true, { maxDocs: 20, keepSeedWhenEmpty: true }),
+      bindCollection<Complaint>('complaints', 'complaints', true, { flatOnly: isResident, maxDocs: isResident ? 25 : 80, keepSeedWhenEmpty: false }),
+      bindCollection<AmenityBooking>('bookings', 'bookings', true, { flatOnly: isResident, maxDocs: isResident ? 25 : 80, keepSeedWhenEmpty: false }),
+      bindCollection<MaintenanceBill>('bills', 'bills', false, { flatOnly: isResident, maxDocs: isResident ? 24 : 200, keepSeedWhenEmpty: true }),
+      ...(isAdmin ? [bindCollection<SocietyExpense>('expenses', 'expenses', true, { maxDocs: 100, keepSeedWhenEmpty: true })] : []),
+      bindCollection<ParcelEntry>('parcels', 'parcels', true, { flatOnly: isResident, maxDocs: isResident ? 25 : 80, keepSeedWhenEmpty: false }),
+      bindCollection<VendorContact>('vendors', 'vendors', false, { keepSeedWhenEmpty: true }),
+      bindCollection<ParkingAlert>('parkingAlerts', 'parkingAlerts', true, { maxDocs: 30, keepSeedWhenEmpty: false }),
+      bindCollection<CommunityPost>('communityPosts', 'communityPosts', true, { maxDocs: 40, keepSeedWhenEmpty: false }),
+      bindCollection<CarpoolRide>('carpools', 'carpools', true, { maxDocs: 30, keepSeedWhenEmpty: true }),
+      bindCollection<SocietyUtilityStatus>('utilityStatuses', 'utilityStatuses', false, { keepSeedWhenEmpty: true }),
+      bindCollection<SOSAlert>('sosAlerts', 'sosAlerts', true, { maxDocs: 25, keepSeedWhenEmpty: false }),
       // Privacy-safe occupied flats list (only flat numbers — used to hide registered flats on self-request!)
       onSnapshot(
         doc(db, SOCIETY_PATH, 'meta', 'occupiedFlats'),
@@ -664,9 +727,10 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     ];
 
     return () => {
+      retryTimers.forEach((id) => window.clearTimeout(id));
       unsubs.forEach((u) => u());
     };
-  }, [firebaseEmail, resolvedRole, resolvedRole === 'resident' ? state.flats[0]?.flatNumber : '']);
+  }, [firebaseEmail, resolvedRole, syncTick, resolvedRole === 'resident' ? state.flats[0]?.flatNumber : '']);
 
   // Listen to real Firebase Auth state + enforce emailVerified === true (stops fake-password squatting!)
   useEffect(() => {
