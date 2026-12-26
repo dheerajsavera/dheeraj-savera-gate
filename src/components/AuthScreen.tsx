@@ -464,11 +464,6 @@ export const AuthScreen: React.FC = () => {
                   Forgot password?
                 </button>
               )}
-
-              <p className="mt-4 rounded-xl bg-slate-50 p-3 text-center text-[11px] text-slate-500">
-                Your role (<strong>Resident</strong>, <strong>Guard</strong>, or <strong>Admin</strong>) is assigned
-                automatically by the Society Admin.
-              </p>
             </>
           ) : (
             // Local offline preview mode (only shown when Firebase keys are missing)
