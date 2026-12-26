@@ -46,6 +46,7 @@ import { QrCodeView } from '../components/QrCodeView';
 import { InstallModal } from '../components/InstallPrompt';
 import { ThemeModal } from '../components/ThemeModal';
 import { SocietyStatusBar } from '../components/SocietyStatusBar';
+import { SocietyFeed } from '../components/SocietyFeed';
 import { openPrintableReceipt } from '../lib/receipt';
 
 type ResTab = 'home' | 'gate' | 'help' | 'community' | 'dues' | 'profile';
@@ -95,7 +96,7 @@ export const ResidentApp: React.FC = () => {
   const myFlat = user.flatNumber || 'A-402';
 
   const [tab, setTab] = useState<ResTab>('home');
-  const [commSection, setCommSection] = useState<'notices' | 'polls' | 'complaints' | 'amenities' | 'directory'>('notices');
+  const [commSection, setCommSection] = useState<'feed' | 'notices' | 'polls' | 'complaints' | 'amenities' | 'directory'>('feed');
   const [gateFilter, setGateFilter] = useState<'all' | 'pre_approved' | 'pending' | 'checked_in' | 'checked_out'>('all');
   const [parkPlate, setParkPlate] = useState('');
   const [parkLoc, setParkLoc] = useState('');
@@ -514,6 +515,21 @@ export const ResidentApp: React.FC = () => {
               </section>
             )}
 
+            {/* Quick Broadcast Button (Report issue / Whose car?) */}
+            <button
+              onClick={() => {
+                setTab('community');
+                setCommSection('feed');
+              }}
+              className="flex w-full items-center justify-between rounded-2xl border border-brand-200 bg-brand-50 px-4 py-3 text-left transition hover:bg-brand-100"
+            >
+              <div>
+                <p className="text-xs font-extrabold text-brand-800">Broadcast to Society &amp; Admin</p>
+                <p className="text-[11px] text-slate-600">Water/flush issue, snap a photo &amp; ask “Whose car?”</p>
+              </div>
+              <span className="rounded-xl bg-brand-700 px-3 py-1.5 text-[11px] font-bold text-white">Post</span>
+            </button>
+
             {/* Quick Summary Cards */}
             <div className="grid grid-cols-2 gap-3">
               <button
@@ -775,9 +791,10 @@ export const ResidentApp: React.FC = () => {
           <div className="space-y-4">
             <h2 className="text-lg font-extrabold text-slate-900">Community</h2>
 
-            <div className="grid grid-cols-5 gap-1 rounded-2xl bg-slate-200/70 p-1">
+            <div className="flex gap-1 overflow-x-auto rounded-2xl bg-slate-200/70 p-1">
               {(
                 [
+                  { id: 'feed', label: 'Buzz' },
                   { id: 'notices', label: 'Notices' },
                   { id: 'polls', label: 'Polls' },
                   { id: 'complaints', label: 'Help' },
@@ -789,7 +806,7 @@ export const ResidentApp: React.FC = () => {
                   key={item.id}
                   onClick={() => setCommSection(item.id)}
                   className={cn(
-                    'rounded-xl py-2 text-[11px] font-bold transition',
+                    'flex-1 shrink-0 rounded-xl px-2.5 py-2 text-[11px] font-bold transition',
                     commSection === item.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
                   )}
                 >
@@ -797,6 +814,8 @@ export const ResidentApp: React.FC = () => {
                 </button>
               ))}
             </div>
+
+            {commSection === 'feed' && <SocietyFeed />}
 
             {commSection === 'notices' && (
               <div className="space-y-3">

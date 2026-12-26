@@ -153,6 +153,12 @@ service cloud.firestore {
         allow read, create, update: if isVerifiedUser();
         allow delete: if isAdmin(societyId) || (isVerifiedUser() && resource.data.flatNumber != null);
       }
+
+      // Society Broadcast Feed ("Water issue", "Whose car?", etc.)
+      match /communityPosts/{postId} {
+        allow read, create, update: if isVerifiedUser();
+        allow delete: if isAdmin(societyId) || (isVerifiedUser() && resource.data.authorEmail == email());
+      }
     }
   }
 }

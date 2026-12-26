@@ -7,6 +7,7 @@ import type {
   AppState,
   CarpoolRide,
   ChildExitPolicy,
+  CommunityPost,
   Complaint,
   ComplaintStatus,
   DailyHelp,
@@ -18,6 +19,8 @@ import type {
   ParkingAlert,
   PastResidentRecord,
   Poll,
+  PostCategory,
+  PostComment,
   SOSAlert,
   SocietyExpense,
   SocietySettings,
@@ -183,6 +186,12 @@ interface StoreContextValue {
   updateAwayMode: (flatNumber: string, awayMode: boolean, awayUntil?: string) => void;
   // Live Society Status Bar (Water, Power, Lifts A–E)
   updateUtilityStatus: (id: string, state: UtilityState, note?: string) => void;
+  // Society Broadcast Feed ("Whose car is this?", "Water not coming", etc.)
+  addCommunityPost: (data: { category: PostCategory; body: string; photoDataUrl?: string }) => void;
+  togglePostMeToo: (postId: string) => void;
+  addPostComment: (postId: string, text: string) => void;
+  togglePostResolved: (postId: string) => void;
+  deleteCommunityPost: (postId: string) => void;
   // Society Carpool Board
   addCarpool: (data: Omit<CarpoolRide, 'id' | 'seatsTakenByFlats' | 'createdAt'>) => void;
   toggleJoinCarpool: (rideId: string, flatNumber: string) => void;
@@ -231,6 +240,7 @@ function loadState(): AppState {
       parcels: parsed.parcels || INITIAL_STATE.parcels,
       vendors: parsed.vendors || INITIAL_STATE.vendors,
       parkingAlerts: parsed.parkingAlerts || [],
+      communityPosts: parsed.communityPosts || INITIAL_STATE.communityPosts,
       carpools: parsed.carpools || INITIAL_STATE.carpools,
       utilityStatuses: parsed.utilityStatuses || INITIAL_STATE.utilityStatuses,
       flats: (parsed.flats || INITIAL_STATE.flats).map((f) => ({
@@ -474,7 +484,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       colName: string,
       key: keyof Pick<
         AppState,
-        'visitors' | 'dailyHelp' | 'notices' | 'polls' | 'complaints' | 'bookings' | 'bills' | 'expenses' | 'parcels' | 'vendors' | 'parkingAlerts' | 'carpools' | 'utilityStatuses' | 'sosAlerts'
+        'visitors' | 'dailyHelp' | 'notices' | 'polls' | 'complaints' | 'bookings' | 'bills' | 'expenses' | 'parcels' | 'vendors' | 'parkingAlerts' | 'communityPosts' | 'carpools' | 'utilityStatuses' | 'sosAlerts'
       >,
       sortByCreated = false,
       opts?: { flatOnly?: boolean; maxDocs?: number }
@@ -546,6 +556,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       bindCollection<ParcelEntry>('parcels', 'parcels', true, { flatOnly: isResident, maxDocs: isResident ? 25 : 80 }),
       bindCollection<VendorContact>('vendors', 'vendors'),
       bindCollection<ParkingAlert>('parkingAlerts', 'parkingAlerts', true, { maxDocs: 30 }),
+      bindCollection<CommunityPost>('communityPosts', 'communityPosts', true, { maxDocs: 40 }),
       bindCollection<CarpoolRide>('carpools', 'carpools', true, { maxDocs: 30 }),
       bindCollection<SocietyUtilityStatus>('utilityStatuses', 'utilityStatuses'),
       bindCollection<SOSAlert>('sosAlerts', 'sosAlerts', true, { maxDocs: 25 }),
@@ -1443,6 +1454,109 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [commit, showToast]
   );
 
+  const addCommunityPost = useCallback(
+    (data: { category: PostCategory; body: string; photoDataUrl?: string }) => {
+      const user = state.currentUser;
+      if (!user) return;
+      const post: CommunityPost = {
+        id: generateId('post'),
+        category: data.category,
+        body: data.body.trim(),
+        photoDataUrl: data.photoDataUrl,
+        authorName: user.name,
+        authorFlat: user.role === 'admin' ? 'ADMIN' : user.flatNumber || 'Resident',
+        authorEmail: user.email.toLowerCase(),
+        meTooFlats: [],
+        comments: [],
+        resolved: false,
+        createdAt: Date.now()
+      };
+      commit((prev) => ({ ...prev, communityPosts: [post, ...prev.communityPosts] }));
+      syncDocToFirestore('communityPosts', post.id, post, (msg) => showToast(msg, 'alert')).then((ok) => {
+        if (ok) {
+          haptic('success');
+          showToast('Broadcast sent to entire society & Admin!', 'success');
+        }
+      });
+    },
+    [state.currentUser, commit, showToast]
+  );
+
+  const togglePostMeToo = useCallback(
+    (postId: string) => {
+      const flat = state.currentUser?.role === 'admin' ? 'ADMIN' : state.currentUser?.flatNumber || 'Guest';
+      let updated: CommunityPost | undefined;
+      commit((prev) => ({
+        ...prev,
+        communityPosts: prev.communityPosts.map((p) => {
+          if (p.id !== postId) return p;
+          const exists = p.meTooFlats.includes(flat);
+          updated = {
+            ...p,
+            meTooFlats: exists ? p.meTooFlats.filter((f) => f !== flat) : [...p.meTooFlats, flat]
+          };
+          return updated;
+        })
+      }));
+      if (updated) syncDocToFirestore('communityPosts', postId, updated);
+      haptic('light');
+    },
+    [state.currentUser, commit]
+  );
+
+  const addPostComment = useCallback(
+    (postId: string, text: string) => {
+      const user = state.currentUser;
+      if (!user || !text.trim()) return;
+      const comment: PostComment = {
+        id: generateId('cmt'),
+        authorName: user.name,
+        flatNumber: user.role === 'admin' ? 'ADMIN' : user.flatNumber || 'Resident',
+        isAdmin: user.role === 'admin',
+        text: text.trim(),
+        createdAt: Date.now()
+      };
+      let updated: CommunityPost | undefined;
+      commit((prev) => ({
+        ...prev,
+        communityPosts: prev.communityPosts.map((p) => {
+          if (p.id !== postId) return p;
+          updated = { ...p, comments: [...(p.comments || []), comment] };
+          return updated;
+        })
+      }));
+      if (updated) syncDocToFirestore('communityPosts', postId, updated);
+      haptic('success');
+    },
+    [state.currentUser, commit]
+  );
+
+  const togglePostResolved = useCallback(
+    (postId: string) => {
+      let updated: CommunityPost | undefined;
+      commit((prev) => ({
+        ...prev,
+        communityPosts: prev.communityPosts.map((p) => {
+          if (p.id !== postId) return p;
+          updated = { ...p, resolved: !p.resolved };
+          return updated;
+        })
+      }));
+      if (updated) syncDocToFirestore('communityPosts', postId, updated);
+      showToast(updated?.resolved ? 'Marked resolved ✓' : 'Reopened post', 'info');
+    },
+    [commit, showToast]
+  );
+
+  const deleteCommunityPost = useCallback(
+    (postId: string) => {
+      commit((prev) => ({ ...prev, communityPosts: prev.communityPosts.filter((p) => p.id !== postId) }));
+      deleteDocFromFirestore('communityPosts', postId);
+      showToast('Post deleted', 'info');
+    },
+    [commit, showToast]
+  );
+
   const addCarpool = useCallback(
     (data: Omit<CarpoolRide, 'id' | 'seatsTakenByFlats' | 'createdAt'>) => {
       const ride: CarpoolRide = {
@@ -2062,6 +2176,11 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         updateChildExitPolicy,
         updateAwayMode,
         updateUtilityStatus,
+        addCommunityPost,
+        togglePostMeToo,
+        addPostComment,
+        togglePostResolved,
+        deleteCommunityPost,
         addCarpool,
         toggleJoinCarpool,
         deleteCarpool,

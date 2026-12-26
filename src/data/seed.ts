@@ -459,6 +459,29 @@ export const INITIAL_STATE: AppState = {
     { id: 'vnd_6', name: 'Nearest Multispeciality Hospital', category: 'Hospital', phone: '+91 22 2600 1234', note: 'Emergency Ward' }
   ],
   parkingAlerts: [],
+  communityPosts: [
+    {
+      id: 'post_demo_1',
+      category: 'Water / Plumbing',
+      body: 'Low water pressure in Tower B 5th floor bathroom since morning. Anyone else facing this?',
+      authorName: 'Sneha Nair',
+      authorFlat: 'B-503',
+      authorEmail: 'sneha.nair@dheerajsavera.local',
+      meTooFlats: ['B-101'],
+      comments: [
+        {
+          id: 'cmt_1',
+          authorName: 'Main Admin',
+          flatNumber: 'ADMIN',
+          isAdmin: true,
+          text: 'Plumber is checking the Tower B overhead valve right now — will update shortly.',
+          createdAt: now - 35 * min
+        }
+      ],
+      resolved: false,
+      createdAt: now - 1 * hr
+    }
+  ],
   carpools: [
     {
       id: 'cp_1',

@@ -31,8 +31,9 @@ import { openPrintableReceipt } from '../lib/receipt';
 import type { ComplaintStatus, FlatDirectoryItem, HelpRole, NoticePriority, SocietyExpense, VendorContact } from '../types';
 import { isFirebaseConfigured } from '../lib/firebase';
 import { ThemeModal } from '../components/ThemeModal';
+import { SocietyFeed } from '../components/SocietyFeed';
 
-type AdminTab = 'overview' | 'approvals' | 'residents' | 'guards' | 'admins' | 'notices' | 'complaints' | 'billing' | 'vendors' | 'staff' | 'settings';
+type AdminTab = 'overview' | 'approvals' | 'feed' | 'residents' | 'guards' | 'admins' | 'notices' | 'complaints' | 'billing' | 'vendors' | 'staff' | 'settings';
 
 export const AdminDashboard: React.FC = () => {
   const {
@@ -179,10 +180,12 @@ export const AdminDashboard: React.FC = () => {
   };
 
   const pendingRequests = state.accessRequests.filter((r) => r.status === 'pending');
+  const openPostsCount = (state.communityPosts || []).filter((p) => !p.resolved).length;
 
   const navItems: { id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }[] = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     { id: 'approvals', label: 'Approvals', icon: CheckCircle2, badge: pendingRequests.length },
+    { id: 'feed', label: 'Society Feed', icon: Megaphone, badge: openPostsCount },
     { id: 'residents', label: 'Flats & Residents', icon: Building2 },
     { id: 'guards', label: 'Security Guards', icon: Shield, badge: state.guards.length },
     { id: 'admins', label: 'Admins', icon: ShieldCheck, badge: state.admins.length },
@@ -540,6 +543,19 @@ export const AdminDashboard: React.FC = () => {
                   ))}
               </div>
             )}
+          </div>
+        )}
+
+        {/* LIVE SOCIETY FEED (Alerts from residents: water/flush, "Whose car?", photos, replies) */}
+        {tab === 'feed' && (
+          <div className="space-y-4">
+            <div>
+              <h1 className="text-2xl font-extrabold text-slate-900">Society Feed &amp; Alerts</h1>
+              <p className="text-sm text-slate-500">
+                Broadcasts posted by residents (water issues, car photos, lost &amp; found) — reply as Admin or mark resolved.
+              </p>
+            </div>
+            <SocietyFeed isAdminView />
           </div>
         )}
 

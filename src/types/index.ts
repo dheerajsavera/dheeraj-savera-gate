@@ -310,6 +310,37 @@ export interface GuardProfile {
   createdAt: number;
 }
 
+export type PostCategory =
+  | 'Water / Plumbing'
+  | 'Power / Lift'
+  | 'Whose Car?'
+  | 'Lost & Found'
+  | 'Safety / Alert'
+  | 'General';
+
+export interface PostComment {
+  id: string;
+  authorName: string;
+  flatNumber: string;
+  isAdmin?: boolean;
+  text: string;
+  createdAt: number;
+}
+
+export interface CommunityPost {
+  id: string;
+  category: PostCategory;
+  body: string;
+  photoDataUrl?: string; // compressed client-side (<90 KB)
+  authorName: string;
+  authorFlat: string;
+  authorEmail: string;
+  meTooFlats: string[]; // neighbours tapping "Same issue / Helpful"
+  comments: PostComment[];
+  resolved?: boolean;
+  createdAt: number;
+}
+
 export interface AppState {
   currentUser: UserProfile | null;
   visitors: VisitorEntry[];
@@ -324,6 +355,7 @@ export interface AppState {
   vendors: VendorContact[];
   parkingAlerts: ParkingAlert[];
   carpools: CarpoolRide[];
+  communityPosts: CommunityPost[];
   utilityStatuses: SocietyUtilityStatus[];
   sosAlerts: SOSAlert[];
   flats: FlatDirectoryItem[];
