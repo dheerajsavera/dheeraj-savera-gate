@@ -83,6 +83,10 @@ export interface Notice {
   authorName: string;
   createdAt: number;
   pinned?: boolean;
+  attachmentDataUrl?: string; // compressed image or small PDF (<=700 KB) stored free in Firestore
+  attachmentType?: 'image' | 'pdf';
+  attachmentName?: string;
+  attachmentLink?: string; // optional Google Drive / external PDF link for large files
 }
 
 export interface PollOption {
@@ -174,7 +178,14 @@ export interface PastResidentRecord {
   memberEmails?: string[];
   phone: string;
   occupancy: 'Owner' | 'Rented';
+  membersCount?: number;
+  vehiclesCount?: number;
+  vehicles?: string[];
+  medicalEmergencyNote?: string;
+  emergencyContact?: string;
+  movedInAt?: number;
   movedOutAt: number;
+  moveOutNote?: string;
 }
 
 export interface AccessRequest {
@@ -275,6 +286,7 @@ export interface FlatDirectoryItem {
   awayUntil?: string; // YYYY-MM-DD
   medicalEmergencyNote?: string; // e.g. "Senior citizen — cardiac care"
   emergencyContact?: string; // e.g. "Dr. Rao / Son +91..."
+  movedInAt?: number;
   previousResidents?: PastResidentRecord[];
 }
 

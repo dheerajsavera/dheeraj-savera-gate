@@ -25,7 +25,7 @@ import {
 } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { APP_CONFIG, buildFlatNumber, getAllTowerFloors, getUnitsForFloor } from '../config/app';
-import { cn, exportToCsv, formatCurrency, formatRelativeTime, formatTime } from '../lib/utils';
+import { cn, compressImageFile, exportToCsv, formatCurrency, formatRelativeTime, formatTime } from '../lib/utils';
 import { downloadFlatsSampleTemplate, exportFlatsToExcel, parseFlatsSpreadsheet } from '../lib/excel';
 import { openPrintableReceipt } from '../lib/receipt';
 import type { ComplaintStatus, FlatDirectoryItem, HelpRole, NoticePriority, SocietyExpense, VendorContact } from '../types';
@@ -72,11 +72,15 @@ export const AdminDashboard: React.FC = () => {
   const [tab, setTab] = useState<AdminTab>('overview');
   const [showTheme, setShowTheme] = useState(false);
 
-  // Notice form
+  // Notice form (+ free Image / PDF / Google Drive link attachment)
   const [nTitle, setNTitle] = useState('');
   const [nBody, setNBody] = useState('');
   const [nPriority, setNPriority] = useState<NoticePriority>('normal');
   const [nCat, setNCat] = useState<'General' | 'Maintenance' | 'Event' | 'Security' | 'Water & Power'>('General');
+  const [nAttachUrl, setNAttachUrl] = useState<string | undefined>();
+  const [nAttachType, setNAttachType] = useState<'image' | 'pdf' | undefined>();
+  const [nAttachName, setNAttachName] = useState<string | undefined>();
+  const [nAttachLink, setNAttachLink] = useState('');
 
   // Poll form
   const [pollQ, setPollQ] = useState('');
@@ -952,8 +956,9 @@ export const AdminDashboard: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => {
-                          if (window.confirm(`Move out ${editingFlat.ownerName} from ${editingFlat.flatNumber} and revoke their app access?`)) {
-                            vacateFlat(editingFlat.flatNumber);
+                          if (window.confirm(`Move out ${editingFlat.ownerName} from ${editingFlat.flatNumber} and revoke their app access? Their full history will be kept permanently.`)) {
+                            const note = window.prompt('Optional move-out note (e.g. Lease ended / Sold flat):', '') || undefined;
+                            vacateFlat(editingFlat.flatNumber, note);
                             setEditingFlat(null);
                           }
                         }}
@@ -1068,15 +1073,32 @@ export const AdminDashboard: React.FC = () => {
                   </div>
 
                   {(editingFlat.previousResidents || []).length > 0 && (
-                    <div className="rounded-xl bg-slate-50 p-3">
-                      <p className="mb-1.5 text-[11px] font-bold uppercase text-slate-500">Past Residents History</p>
-                      <div className="space-y-1 text-[11px] text-slate-600">
+                    <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5">
+                      <p className="mb-2 text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
+                        Permanent Past Residents Archive ({(editingFlat.previousResidents || []).length})
+                      </p>
+                      <div className="space-y-2 text-[11px] text-slate-700">
                         {(editingFlat.previousResidents || []).map((pr, idx) => (
-                          <div key={idx} className="flex justify-between gap-2">
-                            <span>
-                              <strong>{pr.name}</strong> ({pr.occupancy}) • {pr.phone}
-                            </span>
-                            <span className="text-slate-400">Left {new Date(pr.movedOutAt).toLocaleDateString()}</span>
+                          <div key={idx} className="rounded-xl bg-white p-2.5 ring-1 ring-slate-200">
+                            <div className="flex flex-wrap justify-between gap-1">
+                              <span>
+                                <strong>{pr.name}</strong> ({pr.occupancy})
+                              </span>
+                              <span className="text-[10px] font-semibold text-slate-400">
+                                Left {new Date(pr.movedOutAt).toLocaleDateString()}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 text-slate-500">
+                              {pr.phone || '—'} • {(pr.memberEmails && pr.memberEmails.length > 0 ? pr.memberEmails : [pr.email]).filter(Boolean).join(', ') || '—'}
+                            </p>
+                            {(pr.membersCount !== undefined || (pr.vehicles || []).length > 0) && (
+                              <p className="mt-0.5 font-mono text-[10px] text-slate-500">
+                                {pr.membersCount ?? 0} member(s) • Vehicles: {(pr.vehicles || []).join(', ') || 'None'}
+                              </p>
+                            )}
+                            {pr.moveOutNote && (
+                              <p className="mt-0.5 italic text-slate-500">Note: {pr.moveOutNote}</p>
+                            )}
                           </div>
                         ))}
                       </div>
@@ -1301,14 +1323,22 @@ export const AdminDashboard: React.FC = () => {
                     body: nBody.trim(),
                     category: nCat,
                     priority: nPriority,
-                    authorName: state.currentUser?.name || 'Admin'
+                    authorName: state.currentUser?.name || 'Admin',
+                    attachmentDataUrl: nAttachUrl,
+                    attachmentType: nAttachType,
+                    attachmentName: nAttachName,
+                    attachmentLink: nAttachLink.trim() || undefined
                   });
                   setNTitle('');
                   setNBody('');
+                  setNAttachUrl(undefined);
+                  setNAttachType(undefined);
+                  setNAttachName(undefined);
+                  setNAttachLink('');
                 }}
                 className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-soft"
               >
-                <h2 className="text-sm font-bold text-slate-900">Publish Announcement</h2>
+                <h2 className="text-sm font-bold text-slate-900">Publish Announcement (with Image / PDF)</h2>
                 <input
                   required
                   value={nTitle}
@@ -1346,6 +1376,73 @@ export const AdminDashboard: React.FC = () => {
                     <option value="urgent">Urgent</option>
                   </select>
                 </div>
+
+                {/* Image / PDF Attachment (stored free in Firestore; large PDFs via Google Drive link) */}
+                <div className="space-y-2 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-white px-3 py-2 text-xs font-bold text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100">
+                      <Upload className="h-3.5 w-3.5 text-brand-700" />
+                      Attach Image or PDF (≤700 KB)
+                      <input
+                        type="file"
+                        accept="image/*,application/pdf"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          if (!file) return;
+                          if (file.type.startsWith('image/')) {
+                            try {
+                              const compressed = await compressImageFile(file, 960, 0.72);
+                              setNAttachUrl(compressed);
+                              setNAttachType('image');
+                              setNAttachName(file.name);
+                              showToast('Image compressed & attached ✓', 'success');
+                            } catch {
+                              showToast('Could not read image', 'alert');
+                            }
+                          } else if (file.type === 'application/pdf') {
+                            if (file.size > 700 * 1024) {
+                              showToast('PDF is over 700 KB — paste a free Google Drive link below!', 'alert');
+                              return;
+                            }
+                            const reader = new FileReader();
+                            reader.onload = () => {
+                              setNAttachUrl(reader.result as string);
+                              setNAttachType('pdf');
+                              setNAttachName(file.name);
+                              showToast(`PDF attached: ${file.name}`, 'success');
+                            };
+                            reader.readAsDataURL(file);
+                          }
+                        }}
+                      />
+                    </label>
+                    {nAttachName && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNAttachUrl(undefined);
+                          setNAttachType(undefined);
+                          setNAttachName(undefined);
+                        }}
+                        className="text-xs font-bold text-rose-600 hover:underline"
+                      >
+                        Remove {nAttachName}
+                      </button>
+                    )}
+                  </div>
+                  {nAttachType === 'image' && nAttachUrl && (
+                    <img src={nAttachUrl} alt="Notice attachment" className="max-h-36 rounded-xl object-contain" />
+                  )}
+                  <input
+                    value={nAttachLink}
+                    onChange={(e) => setNAttachLink(e.target.value)}
+                    placeholder="Or paste Google Drive PDF / circular link (optional, for large files)"
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-sky-600"
+                  />
+                </div>
+
                 <button className="w-full rounded-xl bg-sky-700 py-2.5 text-xs font-bold text-white">
                   Publish to Residents
                 </button>
@@ -1353,13 +1450,35 @@ export const AdminDashboard: React.FC = () => {
 
               <div className="space-y-2.5">
                 {state.notices.map((n) => (
-                  <div key={n.id} className="flex items-start justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-soft">
-                    <div>
+                  <div key={n.id} className="flex items-start justify-between gap-2 rounded-2xl border border-slate-200 bg-white p-4 shadow-soft">
+                    <div className="min-w-0 flex-1">
                       <span className="text-[10px] font-bold uppercase text-sky-700">{n.priority} • {n.category}</span>
                       <p className="text-sm font-bold text-slate-900">{n.title}</p>
                       <p className="mt-1 text-xs text-slate-600">{n.body}</p>
+                      {n.attachmentType === 'image' && n.attachmentDataUrl && (
+                        <img src={n.attachmentDataUrl} alt={n.attachmentName || 'Attachment'} className="mt-2 max-h-40 rounded-xl object-cover" />
+                      )}
+                      {n.attachmentType === 'pdf' && n.attachmentDataUrl && (
+                        <a
+                          href={n.attachmentDataUrl}
+                          download={n.attachmentName || 'notice.pdf'}
+                          className="mt-2 inline-flex items-center gap-1 rounded-lg bg-brand-50 px-2.5 py-1 text-xs font-bold text-brand-800"
+                        >
+                          <Download className="h-3.5 w-3.5" /> {n.attachmentName || 'Download PDF'}
+                        </a>
+                      )}
+                      {n.attachmentLink && (
+                        <a
+                          href={n.attachmentLink}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="ml-2 mt-2 inline-block text-xs font-bold text-sky-700 hover:underline"
+                        >
+                          Open External Link →
+                        </a>
+                      )}
                     </div>
-                    <button onClick={() => deleteNotice(n.id)} className="p-1.5 text-slate-400 hover:text-rose-600">
+                    <button onClick={() => deleteNotice(n.id)} className="shrink-0 p-1.5 text-slate-400 hover:text-rose-600">
                       <Trash2 className="h-4 w-4" />
                     </button>
                   </div>

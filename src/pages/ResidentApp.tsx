@@ -822,6 +822,38 @@ export const ResidentApp: React.FC = () => {
                     </div>
                     <h3 className="text-sm font-bold text-slate-900">{n.title}</h3>
                     <p className="mt-1 text-xs leading-relaxed text-slate-600">{n.body}</p>
+                    {n.attachmentType === 'image' && n.attachmentDataUrl && (
+                      <a href={n.attachmentDataUrl} target="_blank" rel="noreferrer" className="mt-2.5 block">
+                        <img
+                          src={n.attachmentDataUrl}
+                          alt={n.attachmentName || 'Notice image'}
+                          className="max-h-60 w-full rounded-xl object-cover ring-1 ring-slate-200"
+                        />
+                      </a>
+                    )}
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {n.attachmentType === 'pdf' && n.attachmentDataUrl && (
+                        <a
+                          href={n.attachmentDataUrl}
+                          download={n.attachmentName || 'notice.pdf'}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-brand-50 px-3 py-1.5 text-xs font-bold text-brand-800 hover:bg-brand-100"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          {n.attachmentName || 'Download PDF'}
+                        </a>
+                      )}
+                      {n.attachmentLink && (
+                        <a
+                          href={n.attachmentLink}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-sky-50 px-3 py-1.5 text-xs font-bold text-sky-800 hover:bg-sky-100"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          Open Attached Document →
+                        </a>
+                      )}
+                    </div>
                     <p className="mt-2.5 text-[11px] font-medium text-slate-400">— {n.authorName}</p>
                   </div>
                 ))}

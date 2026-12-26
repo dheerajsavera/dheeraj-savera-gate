@@ -195,7 +195,7 @@ interface StoreContextValue {
   addFlat: (flat: FlatDirectoryItem) => void;
   updateFlat: (flatNumber: string, partial: Partial<FlatDirectoryItem>) => void;
   bulkImportFlats: (flats: FlatDirectoryItem[]) => Promise<number>;
-  vacateFlat: (flatNumber: string) => void;
+  vacateFlat: (flatNumber: string, moveOutNote?: string) => void;
   submitAccessRequest: (data: Omit<AccessRequest, 'id' | 'status' | 'createdAt'>) => void;
   approveAccessRequest: (requestId: string, mode?: 'replace' | 'add_member') => void;
   rejectAccessRequest: (requestId: string) => void;
@@ -1669,9 +1669,10 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [commit, showToast]
   );
 
-  // Move-out / Vacate flat: archives previous resident(s) & immediately revokes ALL logins (husband + wife)!
+  // Move-out / Vacate flat: permanently archives FULL resident record (family, vehicles, emails, dates, notes)
+  // while immediately revoking ALL active logins for that flat!
   const vacateFlat = useCallback(
-    (flatNumber: string) => {
+    (flatNumber: string, moveOutNote?: string) => {
       let updated: FlatDirectoryItem | undefined;
       commit((prev) => ({
         ...prev,
@@ -1683,7 +1684,14 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             memberEmails: f.memberEmails || (f.email ? [f.email] : []),
             phone: f.phone,
             occupancy: f.occupancy === 'Rented' || f.occupancy === 'Tenant' ? 'Rented' : 'Owner',
-            movedOutAt: Date.now()
+            membersCount: f.membersCount,
+            vehiclesCount: f.vehiclesCount ?? f.vehicles.length,
+            vehicles: [...(f.vehicles || [])],
+            medicalEmergencyNote: f.medicalEmergencyNote || '',
+            emergencyContact: f.emergencyContact || '',
+            movedInAt: f.movedInAt,
+            movedOutAt: Date.now(),
+            moveOutNote: moveOutNote?.trim() || undefined
           };
           updated = {
             ...f,
@@ -1695,8 +1703,11 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             membersCount: 0,
             vehiclesCount: 0,
             vehicles: [],
+            awayMode: false,
+            awayUntil: '',
             medicalEmergencyNote: '',
             emergencyContact: '',
+            movedInAt: undefined,
             previousResidents: [record, ...(f.previousResidents || [])]
           };
           return updated;
@@ -1773,7 +1784,14 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                     occupancy: (existing.occupancy === 'Rented' || existing.occupancy === 'Tenant'
                       ? 'Rented'
                       : 'Owner') as 'Owner' | 'Rented',
-                    movedOutAt: Date.now()
+                    membersCount: existing.membersCount,
+                    vehiclesCount: existing.vehiclesCount ?? existing.vehicles.length,
+                    vehicles: [...(existing.vehicles || [])],
+                    medicalEmergencyNote: existing.medicalEmergencyNote || '',
+                    emergencyContact: existing.emergencyContact || '',
+                    movedInAt: existing.movedInAt,
+                    movedOutAt: Date.now(),
+                    moveOutNote: 'Replaced by new resident approval'
                   },
                   ...history
                 ]
