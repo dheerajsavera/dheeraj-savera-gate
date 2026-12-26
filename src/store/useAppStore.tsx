@@ -40,7 +40,7 @@ import {
   showLocalBrowserNotification
 } from '../lib/firebase';
 import { APP_CONFIG } from '../config/app';
-import { collection, deleteDoc, doc, getDoc, getDocs, onSnapshot, query, setDoc, updateDoc, where } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDoc, getDocs, limit, onSnapshot, query, setDoc, updateDoc, where } from 'firebase/firestore';
 
 const STORAGE_KEY = 'dheeraj_savera_state_v7';
 const CHANNEL_NAME = 'dheeraj_savera_realtime_sync';
@@ -466,6 +466,9 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const emailLower = firebaseEmail.toLowerCase();
     const isSuper = APP_CONFIG.superAdminEmails.map((e) => e.toLowerCase()).includes(emailLower);
     const isAdmin = isSuper || resolvedRole === 'admin';
+    const isResident = resolvedRole === 'resident';
+    // When resident's flat is resolved, filter Firestore queries strictly by flatNumber (5x-10x fewer reads!)
+    const residentFlat = isResident ? state.flats[0]?.flatNumber : undefined;
 
     const bindCollection = <T extends { id?: string; flatNumber?: string }>(
       colName: string,
@@ -473,10 +476,22 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         AppState,
         'visitors' | 'dailyHelp' | 'notices' | 'polls' | 'complaints' | 'bookings' | 'bills' | 'expenses' | 'parcels' | 'vendors' | 'parkingAlerts' | 'carpools' | 'utilityStatuses' | 'sosAlerts'
       >,
-      sortByCreated = false
+      sortByCreated = false,
+      opts?: { flatOnly?: boolean; maxDocs?: number }
     ) => {
+      const base = collection(db, SOCIETY_PATH, colName);
+      let source = query(base);
+      if (opts?.flatOnly && residentFlat) {
+        // Note: no orderBy with where() so zero composite Firestore index is required!
+        source = opts.maxDocs
+          ? query(base, where('flatNumber', '==', residentFlat), limit(opts.maxDocs))
+          : query(base, where('flatNumber', '==', residentFlat));
+      } else if (opts?.maxDocs) {
+        source = query(base, limit(opts.maxDocs));
+      }
+
       return onSnapshot(
-        collection(db, SOCIETY_PATH, colName),
+        source,
         (snap) => {
           if (snap.empty) return;
           const rows = snap.docs.map((d) => d.data() as T);
@@ -519,20 +534,21 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
 
     const unsubs = [
-      bindCollection<VisitorEntry>('visitors', 'visitors', true),
+      // Read-optimized subscriptions (residents fetch ONLY their own flat; capped limits keep Spark $0!)
+      bindCollection<VisitorEntry>('visitors', 'visitors', true, { flatOnly: isResident, maxDocs: isResident ? 40 : 120 }),
       bindCollection<DailyHelp>('dailyHelp', 'dailyHelp'),
-      bindCollection<Notice>('notices', 'notices', true),
-      bindCollection<Poll>('polls', 'polls', true),
-      bindCollection<Complaint>('complaints', 'complaints', true),
-      bindCollection<AmenityBooking>('bookings', 'bookings', true),
-      bindCollection<MaintenanceBill>('bills', 'bills'),
-      bindCollection<SocietyExpense>('expenses', 'expenses', true),
-      bindCollection<ParcelEntry>('parcels', 'parcels', true),
+      bindCollection<Notice>('notices', 'notices', true, { maxDocs: 30 }),
+      bindCollection<Poll>('polls', 'polls', true, { maxDocs: 20 }),
+      bindCollection<Complaint>('complaints', 'complaints', true, { flatOnly: isResident, maxDocs: isResident ? 25 : 80 }),
+      bindCollection<AmenityBooking>('bookings', 'bookings', true, { flatOnly: isResident, maxDocs: isResident ? 25 : 80 }),
+      bindCollection<MaintenanceBill>('bills', 'bills', false, { flatOnly: isResident, maxDocs: isResident ? 24 : 200 }),
+      ...(isAdmin ? [bindCollection<SocietyExpense>('expenses', 'expenses', true, { maxDocs: 100 })] : []),
+      bindCollection<ParcelEntry>('parcels', 'parcels', true, { flatOnly: isResident, maxDocs: isResident ? 25 : 80 }),
       bindCollection<VendorContact>('vendors', 'vendors'),
-      bindCollection<ParkingAlert>('parkingAlerts', 'parkingAlerts', true),
-      bindCollection<CarpoolRide>('carpools', 'carpools', true),
+      bindCollection<ParkingAlert>('parkingAlerts', 'parkingAlerts', true, { maxDocs: 30 }),
+      bindCollection<CarpoolRide>('carpools', 'carpools', true, { maxDocs: 30 }),
       bindCollection<SocietyUtilityStatus>('utilityStatuses', 'utilityStatuses'),
-      bindCollection<SOSAlert>('sosAlerts', 'sosAlerts', true),
+      bindCollection<SOSAlert>('sosAlerts', 'sosAlerts', true, { maxDocs: 25 }),
       // Privacy-safe occupied flats list (only flat numbers — used to hide registered flats on self-request!)
       onSnapshot(
         doc(db, SOCIETY_PATH, 'meta', 'occupiedFlats'),
@@ -639,7 +655,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [firebaseEmail, resolvedRole]);
+  }, [firebaseEmail, resolvedRole, resolvedRole === 'resident' ? state.flats[0]?.flatNumber : '']);
 
   // Listen to real Firebase Auth state + enforce emailVerified === true (stops fake-password squatting!)
   useEffect(() => {

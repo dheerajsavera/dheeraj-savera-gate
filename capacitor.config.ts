@@ -5,6 +5,10 @@ const config: CapacitorConfig = {
   appName: 'GateFlow',
   webDir: 'dist',
   server: {
+    // Live Hosted Mode: Android APK automatically loads latest updates from Cloudflare Pages!
+    // Users install the APK ONCE — every future push updates Android + iPhone + Admin instantly.
+    url: 'https://dheeraj-savera-gate.pages.dev',
+    cleartext: false,
     androidScheme: 'https'
   },
   plugins: {
