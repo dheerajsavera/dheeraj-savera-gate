@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Bell,
@@ -97,6 +97,39 @@ export const ResidentApp: React.FC = () => {
 
   const [tab, setTab] = useState<ResTab>('home');
   const [commSection, setCommSection] = useState<'feed' | 'notices' | 'polls' | 'complaints' | 'amenities' | 'directory'>('feed');
+  const feedSeenKey = `gateflow_feed_seen_${myFlat}`;
+  const [lastSeenFeedAt, setLastSeenFeedAt] = useState<number>(() => {
+    const saved = Number(localStorage.getItem(`gateflow_feed_seen_${myFlat}`) || '0');
+    return Number.isFinite(saved) ? saved : 0;
+  });
+
+  // Mark Society Feed read when resident opens Social -> Buzz
+  useEffect(() => {
+    if (tab === 'community' && commSection === 'feed') {
+      const now = Date.now();
+      setLastSeenFeedAt(now);
+      try {
+        localStorage.setItem(feedSeenKey, String(now));
+      } catch {}
+    }
+  }, [tab, commSection, feedSeenKey, state.communityPosts?.length]);
+
+  // Count unread posts OR unread replies (e.g. Admin replying to Manilal's post!)
+  const unreadFeedCount = useMemo(() => {
+    if (tab === 'community' && commSection === 'feed') return 0;
+    let count = 0;
+    for (const post of state.communityPosts || []) {
+      if (post.authorFlat !== myFlat && post.createdAt > lastSeenFeedAt) {
+        count += 1;
+      }
+      for (const cmt of post.comments || []) {
+        if (cmt.flatNumber !== myFlat && cmt.createdAt > lastSeenFeedAt) {
+          count += 1;
+        }
+      }
+    }
+    return count;
+  }, [state.communityPosts, lastSeenFeedAt, myFlat, tab, commSection]);
   const [gateFilter, setGateFilter] = useState<'all' | 'pre_approved' | 'pending' | 'checked_in' | 'checked_out'>('all');
   const [parkPlate, setParkPlate] = useState('');
   const [parkLoc, setParkLoc] = useState('');
@@ -527,7 +560,14 @@ export const ResidentApp: React.FC = () => {
                 <p className="text-xs font-extrabold text-brand-800">Broadcast to Society &amp; Admin</p>
                 <p className="text-[11px] text-slate-600">Water/flush issue, snap a photo &amp; ask “Whose car?”</p>
               </div>
-              <span className="rounded-xl bg-brand-700 px-3 py-1.5 text-[11px] font-bold text-white">Post</span>
+              <span className="inline-flex items-center gap-1.5 rounded-xl bg-brand-700 px-3 py-1.5 text-[11px] font-bold text-white">
+                Post
+                {unreadFeedCount > 0 && (
+                  <span className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-extrabold text-white">
+                    {unreadFeedCount}
+                  </span>
+                )}
+              </span>
             </button>
 
             {/* Quick Summary Cards */}
@@ -806,11 +846,14 @@ export const ResidentApp: React.FC = () => {
                   key={item.id}
                   onClick={() => setCommSection(item.id)}
                   className={cn(
-                    'flex-1 shrink-0 rounded-xl px-2.5 py-2 text-[11px] font-bold transition',
+                    'relative flex-1 shrink-0 rounded-xl px-2.5 py-2 text-[11px] font-bold transition',
                     commSection === item.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
                   )}
                 >
                   {item.label}
+                  {item.id === 'feed' && unreadFeedCount > 0 && (
+                    <span className="absolute right-0.5 top-0.5 h-2.5 w-2.5 rounded-full bg-rose-600 ring-2 ring-white" />
+                  )}
                 </button>
               ))}
             </div>
@@ -1532,7 +1575,7 @@ export const ResidentApp: React.FC = () => {
               { id: 'home', label: 'Home', icon: Home, badge: pendingApprovals.length },
               { id: 'gate', label: 'Activity', icon: Clock, badge: 0 },
               { id: 'help', label: 'Help', icon: UserCheck, badge: 0 },
-              { id: 'community', label: 'Social', icon: Users, badge: 0 },
+              { id: 'community', label: 'Social', icon: Users, badge: unreadFeedCount },
               { id: 'dues', label: 'Dues', icon: IndianRupee, badge: duesCount },
               { id: 'profile', label: 'Profile', icon: User, badge: 0 }
             ] as const

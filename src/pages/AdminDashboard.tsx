@@ -71,7 +71,7 @@ export const AdminDashboard: React.FC = () => {
     showToast
   } = useAppStore();
 
-  const [tab, setTab] = useState<AdminTab>('overview');
+  const [tab, setTab] = useState<AdminTab>('feed');
   const [showTheme, setShowTheme] = useState(false);
 
   // Notice form (+ free Image / PDF / Google Drive link attachment)
@@ -184,9 +184,9 @@ export const AdminDashboard: React.FC = () => {
   const openPostsCount = (state.communityPosts || []).filter((p) => !p.resolved).length;
 
   const navItems: { id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }[] = [
+    { id: 'feed', label: 'Society Feed', icon: Megaphone, badge: openPostsCount },
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     { id: 'approvals', label: 'Approvals', icon: CheckCircle2, badge: pendingRequests.length },
-    { id: 'feed', label: 'Society Feed', icon: Megaphone, badge: openPostsCount },
     { id: 'residents', label: 'Flats & Residents', icon: Building2 },
     { id: 'guards', label: 'Security Guards', icon: Shield, badge: state.guards.length },
     { id: 'admins', label: 'Admins', icon: ShieldCheck, badge: state.admins.length },

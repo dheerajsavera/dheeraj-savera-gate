@@ -544,22 +544,36 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                   ((a as unknown as { createdAt?: number }).createdAt || 0)
               );
             }
-            // Live alert toast + chime when a NEW broadcast or SOS arrives while app is open!
-            if (!firstLoad && snap.docChanges().some((c) => c.type === 'added')) {
-              if (key === 'communityPosts') {
+            // Live alert toast + chime when a NEW broadcast, reply, or SOS arrives while app is open!
+            if (!firstLoad && key === 'communityPosts') {
+              const added = snap.docChanges().some((c) => c.type === 'added');
+              const modified = snap.docChanges().find((c) => c.type === 'modified');
+              if (added) {
                 const newest = rows[0] as unknown as CommunityPost | undefined;
                 if (newest && newest.authorEmail !== emailLower) {
                   playAlertSound('gate');
                   haptic('warning');
                   showToast(`New post from ${newest.authorFlat}: ${newest.category}`, 'info');
                 }
-              } else if (key === 'sosAlerts' && (isAdmin || resolvedRole === 'guard')) {
-                const newest = rows[0] as unknown as SOSAlert | undefined;
-                if (newest && newest.status === 'active') {
-                  playAlertSound('sos');
-                  haptic('error');
-                  showToast(`SOS ALERT from Flat ${newest.flatNumber}!`, 'alert');
+              } else if (modified) {
+                const post = modified.doc.data() as unknown as CommunityPost;
+                const lastCmt = (post.comments || [])[post.comments.length - 1];
+                const myFlatCode = isAdmin ? 'ADMIN' : residentFlat;
+                if (lastCmt && lastCmt.flatNumber !== myFlatCode && Date.now() - lastCmt.createdAt < 15000) {
+                  playAlertSound('gate');
+                  haptic('success');
+                  showToast(
+                    `${lastCmt.isAdmin ? 'ADMIN' : lastCmt.authorName} replied: "${lastCmt.text.slice(0, 40)}"`,
+                    'info'
+                  );
                 }
+              }
+            } else if (!firstLoad && key === 'sosAlerts' && (isAdmin || resolvedRole === 'guard') && snap.docChanges().some((c) => c.type === 'added')) {
+              const newest = rows[0] as unknown as SOSAlert | undefined;
+              if (newest && newest.status === 'active') {
+                playAlertSound('sos');
+                haptic('error');
+                showToast(`SOS ALERT from Flat ${newest.flatNumber}!`, 'alert');
               }
             }
             firstLoad = false;
