@@ -1,8 +1,10 @@
 import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
 import {
+  browserLocalPersistence,
   getAuth,
   GoogleAuthProvider,
   onAuthStateChanged,
+  setPersistence,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   signInWithPopup,
@@ -40,6 +42,8 @@ export function getFirebaseServices() {
   if (!app) {
     app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
     auth = getAuth(app);
+    // Explicitly persist login session on Android APK, iPhone PWA & browsers until user taps Sign Out
+    setPersistence(auth, browserLocalPersistence).catch(() => {});
     db = getFirestore(app);
   }
   return { app, auth, db };
