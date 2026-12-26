@@ -284,6 +284,8 @@ export interface FlatDirectoryItem {
   childExitPolicy?: ChildExitPolicy;
   awayMode?: boolean;
   awayUntil?: string; // YYYY-MM-DD
+  postingDisabled?: boolean; // Admin can mute a flat from spamming the Society Feed
+  postingDisabledReason?: string;
   medicalEmergencyNote?: string; // e.g. "Senior citizen — cardiac care"
   emergencyContact?: string; // e.g. "Dr. Rao / Son +91..."
   movedInAt?: number;

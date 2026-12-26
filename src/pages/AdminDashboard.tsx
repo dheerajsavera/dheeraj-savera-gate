@@ -51,6 +51,7 @@ export const AdminDashboard: React.FC = () => {
     deleteVendor,
     addFlat,
     updateFlat,
+    toggleFlatPosting,
     bulkImportFlats,
     vacateFlat,
     approveAccessRequest,
@@ -805,7 +806,14 @@ export const AdminDashboard: React.FC = () => {
                     )
                     .map((f) => (
                       <tr key={f.flatNumber} className="hover:bg-slate-50/70">
-                        <td className="px-4 py-3 font-extrabold text-slate-900">{f.flatNumber}</td>
+                        <td className="px-4 py-3 font-extrabold text-slate-900">
+                          {f.flatNumber}
+                          {f.postingDisabled && (
+                            <span className="ml-1.5 rounded bg-rose-100 px-1.5 py-0.5 text-[9px] font-extrabold text-rose-700">
+                              MUTED
+                            </span>
+                          )}
+                        </td>
                         <td className="px-4 py-3">
                           <p className="font-semibold text-slate-800">{f.ownerName}</p>
                           <p className="text-[11px] text-slate-500">
@@ -1063,6 +1071,29 @@ export const AdminDashboard: React.FC = () => {
                       placeholder="MH 02 MJ 4821, MH 02 EW 9012"
                       className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs"
                     />
+                  </div>
+
+                  <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs">
+                    <div>
+                      <p className="font-bold text-slate-800">Society Feed Posting Access</p>
+                      <p className="text-[11px] text-slate-500">
+                        {editingFlat.postingDisabled ? 'Muted — cannot post in Buzz feed' : 'Allowed to post broadcasts'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = !editingFlat.postingDisabled;
+                        toggleFlatPosting(editingFlat.flatNumber, next, next ? 'Muted by Society Admin' : '');
+                        setEditingFlat({ ...editingFlat, postingDisabled: next });
+                      }}
+                      className={cn(
+                        'rounded-xl px-3 py-1.5 text-xs font-bold',
+                        editingFlat.postingDisabled ? 'bg-emerald-600 text-white' : 'bg-rose-50 text-rose-700 ring-1 ring-rose-200'
+                      )}
+                    >
+                      {editingFlat.postingDisabled ? 'Restore' : 'Mute Flat'}
+                    </button>
                   </div>
 
                   <div>

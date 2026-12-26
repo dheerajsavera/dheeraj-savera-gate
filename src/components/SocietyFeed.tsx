@@ -2,9 +2,11 @@ import React, { useState } from 'react';
 import {
   Camera,
   CheckCircle2,
+  Lock,
   Megaphone,
   MessageCircle,
   Send,
+  ShieldOff,
   ThumbsUp,
   Trash2,
   Upload,
@@ -32,11 +34,14 @@ export const SocietyFeed: React.FC<{ isAdminView?: boolean }> = ({ isAdminView =
     addPostComment,
     togglePostResolved,
     deleteCommunityPost,
+    toggleFlatPosting,
     showToast
   } = useAppStore();
 
   const user = state.currentUser!;
   const myFlat = user.role === 'admin' ? 'ADMIN' : user.flatNumber || 'Resident';
+  const myFlatRec = user.role === 'resident' ? state.flats.find((f) => f.flatNumber === user.flatNumber) : undefined;
+  const isMuted = Boolean(myFlatRec?.postingDisabled);
 
   const [category, setCategory] = useState<PostCategory>('Water / Plumbing');
   const [body, setBody] = useState('');
@@ -72,11 +77,23 @@ export const SocietyFeed: React.FC<{ isAdminView?: boolean }> = ({ isAdminView =
 
   return (
     <div className="space-y-4">
-      {/* Compose Broadcast Box */}
-      <form
-        onSubmit={handleSubmit}
-        className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-soft"
-      >
+      {/* Compose Broadcast Box (or Muted Notice if Admin revoked posting for this flat) */}
+      {isMuted ? (
+        <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-center">
+          <Lock className="mx-auto mb-1.5 h-6 w-6 text-rose-600" />
+          <p className="text-sm font-extrabold text-rose-900">Posting Disabled for Flat {myFlat}</p>
+          <p className="mt-1 text-xs text-rose-700">
+            {myFlatRec?.postingDisabledReason || 'The Society Admin has temporarily revoked posting access.'}
+          </p>
+          <p className="mt-1 text-[11px] text-slate-600">
+            You can still receive gate approvals, view notices, and pay maintenance normally.
+          </p>
+        </div>
+      ) : (
+        <form
+          onSubmit={handleSubmit}
+          className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-soft"
+        >
         <div className="mb-2.5 flex items-center gap-2">
           <Megaphone className="h-4 w-4 text-brand-700" />
           <h3 className="text-sm font-extrabold text-slate-900">
@@ -159,6 +176,7 @@ export const SocietyFeed: React.FC<{ isAdminView?: boolean }> = ({ isAdminView =
           </button>
         </div>
       </form>
+      )}
 
       {/* Filter Strip */}
       <div className="flex gap-1.5 overflow-x-auto pb-1">
@@ -226,7 +244,33 @@ export const SocietyFeed: React.FC<{ isAdminView?: boolean }> = ({ isAdminView =
                     </div>
                   </div>
                   {canManage && (
-                    <div className="flex items-center gap-1">
+                    <div className="flex flex-wrap items-center justify-end gap-1">
+                      {(isAdminView || user.role === 'admin') && post.authorFlat !== 'ADMIN' && (() => {
+                        const authorFlatRec = state.flats.find((f) => f.flatNumber === post.authorFlat);
+                        const authorMuted = Boolean(authorFlatRec?.postingDisabled);
+                        return (
+                          <button
+                            onClick={() => {
+                              if (authorMuted) {
+                                toggleFlatPosting(post.authorFlat, false);
+                              } else {
+                                const reason = window.prompt(`Mute posting for Flat ${post.authorFlat}? Optional reason:`, 'Irrelevant / spam posts');
+                                if (reason !== null) toggleFlatPosting(post.authorFlat, true, reason);
+                              }
+                            }}
+                            className={cn(
+                              'inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-bold',
+                              authorMuted
+                                ? 'bg-amber-100 text-amber-800 hover:bg-amber-200'
+                                : 'bg-rose-50 text-rose-700 hover:bg-rose-100'
+                            )}
+                            title={authorMuted ? 'Restore posting access' : 'Revoke posting access for this flat'}
+                          >
+                            <ShieldOff className="h-3 w-3" />
+                            {authorMuted ? 'Unmute' : 'Mute'}
+                          </button>
+                        );
+                      })()}
                       <button
                         onClick={() => togglePostResolved(post.id)}
                         className="rounded-lg bg-emerald-50 px-2 py-1 text-[10px] font-bold text-emerald-700 hover:bg-emerald-100"

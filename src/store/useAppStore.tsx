@@ -192,6 +192,7 @@ interface StoreContextValue {
   addPostComment: (postId: string, text: string) => void;
   togglePostResolved: (postId: string) => void;
   deleteCommunityPost: (postId: string) => void;
+  toggleFlatPosting: (flatNumber: string, disabled: boolean, reason?: string) => void;
   // Society Carpool Board
   addCarpool: (data: Omit<CarpoolRide, 'id' | 'seatsTakenByFlats' | 'createdAt'>) => void;
   toggleJoinCarpool: (rideId: string, flatNumber: string) => void;
@@ -1522,6 +1523,16 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     (data: { category: PostCategory; body: string; photoDataUrl?: string }) => {
       const user = state.currentUser;
       if (!user) return;
+      if (user.role === 'resident') {
+        const myFlatRec = state.flats.find((f) => f.flatNumber === user.flatNumber);
+        if (myFlatRec?.postingDisabled) {
+          showToast(
+            `Posting disabled for ${user.flatNumber}${myFlatRec.postingDisabledReason ? `: ${myFlatRec.postingDisabledReason}` : ' by Society Admin'}`,
+            'alert'
+          );
+          return;
+        }
+      }
       const post: CommunityPost = {
         id: generateId('post'),
         category: data.category,
@@ -1617,6 +1628,33 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       commit((prev) => ({ ...prev, communityPosts: prev.communityPosts.filter((p) => p.id !== postId) }));
       deleteDocFromFirestore('communityPosts', postId);
       showToast('Post deleted', 'info');
+    },
+    [commit, showToast]
+  );
+
+  const toggleFlatPosting = useCallback(
+    (flatNumber: string, disabled: boolean, reason?: string) => {
+      let updated: FlatDirectoryItem | undefined;
+      commit((prev) => ({
+        ...prev,
+        flats: prev.flats.map((f) => {
+          if (f.flatNumber !== flatNumber) return f;
+          updated = {
+            ...f,
+            postingDisabled: disabled,
+            postingDisabledReason: disabled ? (reason?.trim() || 'Muted by Society Admin') : ''
+          };
+          return updated;
+        })
+      }));
+      if (updated) {
+        syncDocToFirestore('flats', flatNumber, updated, (msg) => showToast(msg, 'alert'));
+      }
+      haptic(disabled ? 'warning' : 'success');
+      showToast(
+        disabled ? `Posting muted for Flat ${flatNumber}` : `Posting restored for Flat ${flatNumber}`,
+        disabled ? 'alert' : 'success'
+      );
     },
     [commit, showToast]
   );
@@ -2245,6 +2283,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         addPostComment,
         togglePostResolved,
         deleteCommunityPost,
+        toggleFlatPosting,
         addCarpool,
         toggleJoinCarpool,
         deleteCarpool,
